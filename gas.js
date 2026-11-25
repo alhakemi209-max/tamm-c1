@@ -309,7 +309,9 @@
     NOTFOUND: 'الإيصال غير موجود في Google Drive، ربما حُذف من المجلد.',
     TYPE: 'نوع الملف غير مدعوم في Google Drive.',
     SIZE: 'حجم الملف أكبر من المسموح.',
-    ACTION: 'نسخة سكربت Google Drive قديمة. انسخ الكود من جديد وانشره.'
+    ACTION: 'كود الربط في Google قديم ولا يدعم هذه الخاصية (Drive API). انسخ كود الربط من الإعدادات والصقه في السكربت ثم انشر إصداراً جديداً.',
+    OCR_AUTH: 'القراءة الذكية تحتاج تفويض السكربت (Drive API): شغّل الدالة authorize من محرر السكربت ووافق على الصلاحيات، ثم انشر إصداراً جديداً.',
+    OCR_BUSY: 'تجاوزت حد القراءة حالياً — حاول بعد دقيقة.'
   };
   TAMM.drive = {
     on: function () { return !!(TAMM.props.DRIVE_URL && TAMM.props.DRIVE_KEY); },
@@ -320,7 +322,7 @@
       if (!url || !key) return Promise.reject(new Error('لم يتم ربط Google Drive بعد.'));
       var body = JSON.stringify(Object.assign({ a: action, k: key }, payload || {}));
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' ? 120000 : 40000);
+      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' || action === 'ocr' || action === 'arch' ? 120000 : 40000);
       return G.fetch(url, { method: 'POST', body: body, redirect: 'follow', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
         .then(function (r) { return r.text(); }, function () { throw new Error('تعذّر الاتصال بـ Google Drive. تحقق من الإنترنت ومن رابط السكربت.'); })
         .then(function (txt) {
@@ -379,6 +381,15 @@
       p.then(function (v) { clearTimeout(t); res(v); }, function (e) { clearTimeout(t); rej(e); });
     });
   }
+  /* ينتظر الوعد مدة محددة، ثم يكمل بقيمة بديلة بدل التعليق */
+  function within(p, ms, alt) {
+    return new Promise(function (res, rej) {
+      var done = false, t = setTimeout(function () { if (!done) { done = true; res(typeof alt === 'function' ? alt() : alt); } }, ms);
+      Promise.resolve(p).then(function (v) { if (!done) { done = true; clearTimeout(t); res(v); } }, function (e) { if (!done) { done = true; clearTimeout(t); rej(e); } });
+    });
+  }
+  TAMM.bootStep = 'start';
+  function step(x) { TAMM.bootStep = x; TAMM.bootAt = Date.now(); }
   var CHUNK = 700000;
   TAMM.FirestoreBackend = function (fb, cfg, cols) {
     var db, root, self = this, FV, pending = 0;
@@ -395,7 +406,7 @@
     }
     /* فتح قاعدة البيانات مع نسختها المحلية. إن كانت نسخة سابقة من التطبيق ما زالت تمسك التخزين المحلي
        (إغلاق التطبيق ثم فتحه بسرعة) نعيد المحاولة حتى يتحرر، بدل العمل بذاكرة فارغة. */
-    var app, persistOk = false, noMulti = false, seen = {}, readyBy = {};
+    var app, persistOk = false, persistSlow = false, noMulti = false, seen = {}, readyBy = {};
     function wait(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
     function openDb(n) {
       app = fb.initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, storageBucket: cfg.storageBucket, messagingSenderId: cfg.messagingSenderId, appId: cfg.appId });
@@ -403,8 +414,13 @@
       try { db.settings({ cacheSizeBytes: fb.firestore.CACHE_SIZE_UNLIMITED, ignoreUndefinedProperties: true, merge: true }); } catch (e) {}
       root = db.collection('tamm').doc('main');
       if (!db.enablePersistence) { persistOk = false; return Promise.resolve(); }
-      var multi = !noMulti;
-      return db.enablePersistence({ synchronizeTabs: multi }).then(function () { persistOk = true; }, function (e) {
+      var multi = false, SLOW = {};
+      step('local-open');
+      return within(db.enablePersistence({ synchronizeTabs: multi }), TAMM.persistMax || 8000, SLOW).then(function (v) {
+        /* لم يُفتح التخزين المحلي في وقته: نكمل من السحابة مباشرة */
+        if (v === SLOW) { persistOk = false; persistSlow = true; return; }
+        persistOk = true;
+      }, function (e) {
         persistOk = false;
         var code = String(e && (e.code || e.message) || '');
         if (/unimplemented/i.test(code)) { if (!multi) return; noMulti = true; }
@@ -414,6 +430,13 @@
           .then(function () { return openDb(n + 1); });
       });
     }
+    /* ينتظر حتى تؤكد السحابة كل ما أُرسل (أو تنتهي المهلة) — يُستخدم بين دفعات الاستيراد الكبيرة */
+    this.idle = function (ms) {
+      var t0 = Date.now();
+      return new Promise(function (res) {
+        (function chk() { if (!pending || Date.now() - t0 > ms) return res(); setTimeout(chk, 120); })();
+      });
+    };
     this.init = function () {
       return openDb(0).then(function () { return self.signIn(app); }).then(function () { return self.load(); });
     };
@@ -426,22 +449,8 @@
     };
     this.signIn = function (app) {
       if (!cfg.syncEmail) return Promise.resolve();
+      step('auth');
       var auth = fb.auth(app);
-      return new Promise(function (res) { var off = auth.onAuthStateChanged(function (u) { off(); res(u); }); }).then(function (u) {
-        var same = u && String(u.email || '').toLowerCase() === String(cfg.syncEmail).toLowerCase();
-        /* الدخول المحفوظ قد يكون أُلغي (تغيير كلمة مرور المزامنة مثلاً): نتحقق منه، وعند رفضه ندخل من جديد */
-        var check = same && typeof u.getIdToken === 'function'
-          ? timeout(u.getIdToken(true).then(function () { return true; }), 3500, 'slow').catch(function (e) {
-              var m = String(e && (e.code || e.message) || e);
-              return !/token-expired|user-disabled|user-not-found|invalid-user-token|invalid-credential|requires-recent-login/i.test(m);
-            })
-          : Promise.resolve(!!same);
-        return check.then(function (valid) {
-          if (valid) return;
-          var out = u && typeof auth.signOut === 'function' ? auth.signOut().catch(function () {}) : Promise.resolve();
-          return out.then(function () { return login(); });
-        });
-      });
       function login() {
         return timeout(auth.signInWithEmailAndPassword(cfg.syncEmail, cfg.syncPassword || ''), 20000, 'تعذّر الاتصال بالسحابة. تحقق من الإنترنت ثم أعد فتح التطبيق.').catch(function (e) {
           var m = String(e && (e.code || e.message) || e);
@@ -450,15 +459,39 @@
           throw e;
         });
       }
+      return within(new Promise(function (res) { var off = auth.onAuthStateChanged(function (u) { off(); res(u); }); }), 8000, null).then(function (u) {
+        var same = u && String(u.email || '').toLowerCase() === String(cfg.syncEmail).toLowerCase();
+        if (!same) {
+          var out = u && typeof auth.signOut === 'function' ? within(auth.signOut().catch(function () {}), 4000) : Promise.resolve();
+          return out.then(login);
+        }
+        /* الدخول المحفوظ قد يكون أُلغي (تغيير كلمة مرور المزامنة مثلاً): يُفحص في الخلفية دون تعطيل الفتح */
+        if (typeof u.getIdToken === 'function') setTimeout(function () {
+          u.getIdToken(true).catch(function (e) {
+            var m = String(e && (e.code || e.message) || e);
+            if (!/token-expired|user-disabled|user-not-found|invalid-user-token|invalid-credential|requires-recent-login/i.test(m)) return;
+            Promise.resolve(typeof auth.signOut === 'function' ? auth.signOut() : null).catch(function () {}).then(login).then(function () {
+              TAMM.setStatus({ error: '' });
+              try { G.parent && G.parent !== G && G.parent.location && G.parent.location.reload(); } catch (x) {}
+            }, function (x) { TAMM.setStatus({ error: String(x && x.message || x) }); });
+          });
+        }, TAMM.tokenCheckDelay == null ? 1500 : TAMM.tokenCheckDelay);
+      });
     };
     this.load = function () {
       var syncedKey = 'tamm_synced_' + cfg.projectId, synced = lsGet(syncedKey, {}), firsts = [];
-      var reads = cols.map(function (c) { return col(c).get({ source: 'cache' }).catch(function () { return { forEach: function () {} }; }); });
+      var EMPTY = { forEach: function () {} }, slowRead = false;
+      step('local-read');
+      var reads = cols.map(function (c) {
+        if (!persistOk) return Promise.resolve(EMPTY);
+        return within(col(c).get({ source: 'cache' }).catch(function () { return EMPTY; }), TAMM.cacheMax || 8000, function () { slowRead = true; return EMPTY; });
+      });
       var jobs = Promise.all(reads).then(function (snaps) {
         /* النسخة المحلية غير متاحة أو فارغة تماماً: لا نثق بعلامات «تمت المزامنة» وننتظر السحابة لكل المجموعات */
         var total = 0;
         snaps.forEach(function (sn) { sn.forEach(function () { total++; }); });
-        if (!persistOk || !total) synced = {};
+        if (!persistOk || !total || slowRead) synced = {};
+        step('cloud');
         cols.forEach(function (c, ci) {
           var snap = snaps[ci];
           var maxU = 0;
@@ -645,6 +678,14 @@
         return out;
       });
     };
+    /* قراءة سجلات الأرشيف (للتصدير فقط؛ لا تُحمَّل في الاستخدام اليومي) */
+    this.readArchive = function (c) {
+      return timeout(col('arch_' + c).get(), 90000, 'تعذّر تحميل الأرشيف من السحابة. تحقق من الإنترنت ثم أعد المحاولة.').then(function (snap) {
+        var out = [];
+        snap.forEach(function (d) { var x = d.data() || {}; if (!x.r) return; var r = Object.assign({}, x.r); r.__u = x.u && typeof x.u.toMillis === 'function' ? x.u.toMillis() : 0; out.push(r); });
+        return out;
+      });
+    };
     this.archive = function (c, recs) {
       for (var i = 0; i < recs.length; i += 400) {
         var b = db.batch();
@@ -704,6 +745,7 @@
     this.putFile = function (id, name, mime, b64) { kset('f:' + id, JSON.stringify({ name: name, mime: mime, data: b64 })); };
     this.getFile = function (id) { return kget('f:' + id).then(function (r) { return r ? JSON.parse(r) : null; }); };
     this.delFile = function (id) { kset('f:' + id, undefined); };
+    this.readArchive = function (c) { return kget('arch:' + c).then(function (r) { return (r ? JSON.parse(r) : []).map(function (x) { return x.r; }).filter(Boolean); }); };
     this.archive = function (c, recs) { kget('arch:' + c).then(function (r) { var a = r ? JSON.parse(r) : []; kset('arch:' + c, JSON.stringify(a.concat(recs))); }); };
   };
 })(typeof window !== 'undefined' ? window : globalThis);

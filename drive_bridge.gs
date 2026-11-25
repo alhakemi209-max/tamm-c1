@@ -1,5 +1,5 @@
 /**
- * تم للتحويلات — حفظ الإيصالات في Google Drive
+ * تم للتحويلات — حفظ الإيصالات في Google Drive وقراءتها
  *
  * يُنشر مرة واحدة من حساب Google الخاص بالشركة:
  *   Deploy ← New deployment ← Web app
@@ -7,15 +7,22 @@
  * ثم يُلصق رابط Web app في التطبيق: الإعدادات ← حفظ الإيصالات في Google Drive.
  *
  * تُحفظ الإيصالات في مجلد «تم للتحويلات - الإيصالات» مرتبة حسب الشهر.
+ * قراءة نص الإيصالات المصوّرة وترجمة أسماء الموردين تتمّان من هذا الحساب أيضاً.
+ * نسخ الأرشيف الدورية تُحفظ في المجلد الفرعي «الأرشيف».
+ * عند تحديث هذا الكود: Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy (يبقى الرابط نفسه).
  * لربط السكربت بنسخة أخرى من التطبيق شغّل الدالة resetLink من المحرر.
  */
 const FOLDER_NAME = 'تم للتحويلات - الإيصالات';
 const MARK = 'tamm-receipt';
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 const MAX_BYTES = 10 * 1024 * 1024;
+const VERSION = 3;
+const ARCHIVE_FOLDER = 'الأرشيف';
+const OCR_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
+const OCR_MAX = 2 * 1024 * 1024;
 
 function doGet() {
-  return out_({ ok: true, app: 'tamm-drive', v: 1 });
+  return out_({ ok: true, app: 'tamm-drive', v: VERSION });
 }
 
 function doPost(e) {
@@ -56,12 +63,25 @@ function handle_(q) {
       if (!cur) P.setProperty('KEY', k);
     });
     const f = root_();
-    return { folder: f.getUrl() };
+    return { folder: f.getUrl(), v: VERSION };
   }
 
   if (!same_(P.getProperty('KEY') || '', k)) throw new Error('KEY');
 
-  if (q.a === 'ping') return { folder: root_().getUrl() };
+  if (q.a === 'ping') return { folder: root_().getUrl(), v: VERSION };
+
+  if (q.a === 'ocr') return { texts: ocr_(q.items, q.lang) };
+
+  if (q.a === 'tr') return { names: translate_(q.names) };
+
+  if (q.a === 'arch') {
+    const text = String(q.text || '');
+    if (!text || text.length > 12 * 1024 * 1024) throw new Error('SIZE');
+    const name = String(q.name || 'أرشيف').replace(/[\\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'أرشيف';
+    const file = month_(ARCHIVE_FOLDER).createFile(Utilities.newBlob('\uFEFF' + text, 'text/csv', name + '.csv'));
+    file.setDescription('tamm-archive');
+    return { id: file.getId() };
+  }
 
   if (q.a === 'put') {
     const mime = String(q.mime || '');
@@ -88,6 +108,79 @@ function handle_(q) {
   }
 
   throw new Error('ACTION');
+}
+
+/* قراءة نص الصور وملفات PDF: يُحوَّل الملف مؤقتاً إلى مستند، يُقرأ نصه، ثم يُحذف */
+function ocr_(items, lang) {
+  items = Array.isArray(items) ? items.slice(0, 10) : [];
+  const out = items.map(function () { return ''; });
+  lang = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(lang || '')) ? String(lang) : '';
+  const head = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  const reqs = [], at = [];
+  items.forEach(function (it, i) {
+    const mime = String((it && it.mime) || ''), data = String((it && it.data) || '');
+    if (OCR_TYPES.indexOf(mime) < 0 || !data || data.length > OCR_MAX * 1.4) return;
+    let bytes;
+    try { bytes = Utilities.base64Decode(data); } catch (x) { return; }
+    if (!bytes.length || bytes.length > OCR_MAX) return;
+    const bd = 'tamm' + Utilities.getUuid().replace(/-/g, '');
+    const pre = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+      JSON.stringify({ name: 'tamm-ocr-' + i, mimeType: 'application/vnd.google-apps.document' }) +
+      '\r\n--' + bd + '\r\nContent-Type: ' + mime + '\r\n\r\n';
+    const payload = Utilities.newBlob(pre).getBytes().concat(bytes).concat(Utilities.newBlob('\r\n--' + bd + '--').getBytes());
+    reqs.push({
+      url: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id' + (lang ? '&ocrLanguage=' + encodeURIComponent(lang) : ''),
+      method: 'post', contentType: 'multipart/related; boundary=' + bd, payload: payload, headers: head, muteHttpExceptions: true
+    });
+    at.push(i);
+  });
+  if (!reqs.length) return out;
+  const made = UrlFetchApp.fetchAll(reqs);
+  const ids = made.map(function (r) {
+    if (r.getResponseCode() >= 300) return '';
+    try { return JSON.parse(r.getContentText()).id || ''; } catch (x) { return ''; }
+  });
+  const good = ids.filter(Boolean);
+  if (!good.length) {
+    const code = made[0].getResponseCode(), txt = String(made[0].getContentText() || '');
+    if (code === 401 || code === 403 || /insufficient|scope|unauthorized/i.test(txt)) throw new Error('OCR_AUTH');
+    if (code === 429 || /rateLimit|quota/i.test(txt)) throw new Error('OCR_BUSY');
+    throw new Error('OCR_FAIL ' + code);
+  }
+  const text = {};
+  try {
+    UrlFetchApp.fetchAll(good.map(function (id) {
+      return { url: 'https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=text/plain', headers: head, muteHttpExceptions: true };
+    })).forEach(function (r, j) {
+      text[good[j]] = r.getResponseCode() < 300
+        ? String(r.getContentText('UTF-8') || '').replace(/^\uFEFF/, '').replace(/\r/g, '').replace(/^[_\s]+/, '').trim().slice(0, 20000) : '';
+    });
+  } finally {
+    try {
+      UrlFetchApp.fetchAll(good.map(function (id) {
+        return { url: 'https://www.googleapis.com/drive/v3/files/' + id, method: 'delete', headers: head, muteHttpExceptions: true };
+      }));
+    } catch (x) {}
+  }
+  ids.forEach(function (id, j) { if (id) out[at[j]] = text[id] || ''; });
+  return out;
+}
+
+/* ترجمة أسماء الموردين المكتوبة بالإنجليزية إلى العربية */
+function translate_(names) {
+  names = (Array.isArray(names) ? names : []).slice(0, 60).map(function (n) { return String(n || '').replace(/[\r\n]+/g, ' ').slice(0, 150); });
+  return names.map(function (n) {
+    if (!n) return '';
+    try { return String(LanguageApp.translate(n, 'en', 'ar') || '').replace(/\s+/g, ' ').trim().slice(0, 150); } catch (x) { return ''; }
+  });
+}
+
+/* تُشغَّل مرة واحدة من المحرر (Run) بعد لصق الكود، للموافقة على الصلاحيات */
+function authorize() {
+  DriveApp.getRootFolder();
+  UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  LanguageApp.translate('test', 'en', 'ar');
+  return 'ok';
 }
 
 function root_() {

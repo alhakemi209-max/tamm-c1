@@ -37,6 +37,27 @@
     frame.onerror = function () { rej(new Error('تعذّر تشغيل محرك التطبيق.')); };
   });
   (document.body || document.documentElement).appendChild(frame);
+  /* مراقبة الفتح: إن طال التحميل تُعرض المرحلة المتوقفة مع خيارات الإصلاح بدل شاشة صامتة */
+  var STEPS = { 'start': 'تشغيل المحرك', 'local-open': 'فتح التخزين المحلي', 'auth': 'الدخول إلى السحابة', 'local-read': 'قراءة النسخة المحلية', 'cloud': 'تحميل البيانات من السحابة' };
+  var settled = false, slowBox = null;
+  engine.then(function () { settled = true; slowBox && slowBox.remove(); }, function () { settled = true; slowBox && slowBox.remove(); });
+  setTimeout(function () {
+    if (settled) return;
+    var T = null; try { T = frame.contentWindow && frame.contentWindow.TAMM; } catch (e) {}
+    var st = T && T.bootStep || 'start';
+    slowBox = el('div', 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#00286C;color:#fff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 20px 20px;text-align:center;font:500 14px/1.8 "IBM Plex Sans Arabic",Tahoma,sans-serif');
+    slowBox.setAttribute('dir', 'rtl');
+    slowBox.appendChild(el('div', 'font-weight:700', 'التحميل يأخذ وقتاً أطول من المعتاد'));
+    slowBox.appendChild(el('div', 'opacity:.9', 'المرحلة: ' + (STEPS[st] || st)));
+    var row = el('div', 'display:flex;gap:10px;flex-wrap:wrap;justify-content:center');
+    var b1 = el('button', 'border:0;border-radius:10px;padding:8px 20px;background:#fff;color:#00286C;font:600 14px inherit;cursor:pointer', 'إعادة المحاولة');
+    b1.onclick = function () { location.reload(); };
+    var b2 = el('button', 'border:1px solid #fff;border-radius:10px;padding:8px 20px;background:transparent;color:#fff;font:600 14px inherit;cursor:pointer', 'إصلاح التخزين المحلي');
+    b2.onclick = function () { try { localStorage.setItem('tamm_wipe', '1'); } catch (e) {} location.reload(); };
+    row.appendChild(b1); row.appendChild(b2); slowBox.appendChild(row);
+    slowBox.appendChild(el('div', 'opacity:.75;font-size:12px;max-width:520px', '«إصلاح التخزين المحلي» يمسح النسخة المحفوظة على هذا الجهاز ويعيد تحميلها من السحابة. ما لم يُرفع بعد من هذا الجهاز لن يُسترجع.'));
+    document.body.appendChild(slowBox);
+  }, 20000);
   engine.catch(function (e) {
     if (e.message === 'NEED_CODE' || e.message === 'BAD_CODE') askCode(e.message === 'BAD_CODE');
     else bootError(e.message);
@@ -261,10 +282,66 @@
   'use strict';
   function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function isAdmin() { try { return typeof role === 'function' && role() === 'admin'; } catch (e) { return false; } }
+  /* بطاقة تصدير الأرشيف في الإعدادات */
+  window.archiveCard = function () {
+    var ok = false; try { ok = role() === 'admin' || role() === 'officer'; } catch (e) {}
+    if (!ok) return '';
+    return '<div class="card" id="arCard"><h3 class="sec-t" style="font-size:14px">أرشيف السجلات القديمة</h3>' +
+      '<p class="sec-s">السجلات المنتهية الأقدم من مدة الحفظ تُنقل تلقائياً إلى الأرشيف لتبقى القوائم سريعة. هي محفوظة في السحابة، ويمكن تنزيلها هنا في ملف Excel.</p>' +
+      '<div class="frow" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
+      '<div><label class="lbl" for="arT">السجلات</label><select class="field" id="arT"><option value="transfers">الطلبات</option><option value="movements">الحوالات</option><option value="log">سجل العمليات</option></select></div>' +
+      '<div><label class="lbl" for="arF">من تاريخ</label><input class="field" type="date" id="arF"></div>' +
+      '<div><label class="lbl" for="arU">إلى تاريخ</label><input class="field" type="date" id="arU"></div>' +
+      '<button type="button" class="btn primary" id="arGo">تنزيل Excel</button></div>' +
+      '<div class="hint" id="arMsg" style="margin-top:8px">اترك التاريخين فارغين لتنزيل الأرشيف كله.</div>' +
+      '<div id="arAuto" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line,#e5e7eb)"></div></div>';
+  };
+  function arDraw(i) {
+    var box = document.querySelector('#arAuto');
+    if (!box) return;
+    var adm = false; try { adm = role() === 'admin'; } catch (e) {}
+    var need = !i.drive ? 'يحتاج ربط Google Drive أولاً.' : i.bridge < 3 ? 'يحتاج تحديث كود الربط في Google (من بطاقة Google Drive: نسخ كود الربط ← لصقه في السكربت ← نشر إصدار جديد ← حفظ واختبار).' : '';
+    box.innerHTML = '<label class="lbl" for="arEvery">حفظ نسخة من الأرشيف تلقائياً في Google Drive</label>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select class="field" id="arEvery" style="max-width:200px"' + (adm ? '' : ' disabled') + '>' +
+      [[0, 'إيقاف'], [1, 'كل شهر'], [2, 'كل شهرين']].map(function (o) { return '<option value="' + o[0] + '"' + (i.auto === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      (adm && i.auto && !need ? '<button type="button" class="btn ghost sm" id="arNow">حفظ نسخة الآن</button>' : '') + '</div>' +
+      '<div class="hint" style="margin-top:6px">' + (need ? h(need) : i.auto ? (i.last ? 'آخر حفظ: ' + h(i.last) + (i.note ? ' — ' + h(i.note) : '') : 'سيُحفظ أول ملف خلال يوم.') + ' تُحفظ الملفات في مجلد «الأرشيف» داخل مجلد الإيصالات.' : 'عند التفعيل يُحفظ ما أُرشف منذ آخر مرة في ملفات تُفتح بـ Excel.') + '</div>' +
+      '<div class="err" id="arErr" hidden></div>';
+  }
+  var arSeen = null;
+  new MutationObserver(function () {
+    var c = document.querySelector('#arAuto');
+    if (!c || c === arSeen) return;
+    arSeen = c;
+    call('archiveInfo', S.token).then(arDraw, function () {});
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('change', function (ev) {
+    if (!ev.target || ev.target.id !== 'arEvery') return;
+    call('archiveAuto', S.token, Number(ev.target.value)).then(function (i) { arDraw(i); toast('تم الحفظ'); }, function (e) { call('archiveInfo', S.token).then(function (i) { arDraw(i); var x = document.querySelector('#arErr'); if (x) { x.textContent = e.message; x.hidden = false; } }); });
+  });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('#arNow') : null;
+    if (!b || b.disabled) return;
+    b.disabled = true; b.textContent = 'جارٍ الحفظ…';
+    call('archiveAutoNow', S.token).then(arDraw, function (e) { b.disabled = false; b.textContent = 'حفظ نسخة الآن'; toast(e.message, true); });
+  });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('#arGo') : null;
+    if (!b || b.disabled) return;
+    ev.preventDefault();
+    var msg = document.querySelector('#arMsg'), tb = document.querySelector('#arT').value;
+    b.disabled = true; msg.className = 'hint'; msg.textContent = 'جارٍ تحميل الأرشيف…';
+    call('archiveExport', S.token, tb, document.querySelector('#arF').value, document.querySelector('#arU').value).then(function (r) {
+      b.disabled = false;
+      if (!r.rows.length) { msg.textContent = r.total ? 'لا توجد سجلات مؤرشفة في هذه الفترة (في الأرشيف ' + r.total + ' سجل).' : 'الأرشيف فارغ حالياً: لم يتجاوز أي سجل مدة الحفظ (' + r.days + ' يوماً) بعد.'; return; }
+      downloadXlsx('أرشيف ' + r.name, [{ name: r.name, header: r.header, rows: r.rows }]);
+      msg.textContent = 'تم تنزيل ' + r.rows.length + ' سجل.';
+    }, function (e) { b.disabled = false; msg.className = 'err'; msg.textContent = e.message; });
+  });
   window.driveCard = function () {
     if (!isAdmin()) return '';
     setTimeout(dvLoad, 0);
-    return '<div class="card" id="dvCard"><h3 class="sec-t" style="font-size:14px">حفظ الإيصالات في Google Drive</h3>' +
+    return '<div class="card" id="dvCard"><h3 class="sec-t" style="font-size:14px">حفظ الإيصالات وقراءتها عبر Google Drive</h3>' +
       '<p class="sec-s">تُحفظ الإيصالات بكل أنواعها (PDF والصور ولقطات الشاشة) في Google Drive الخاص بالشركة، داخل مجلد «تم للتحويلات - الإيصالات» مرتبة حسب الشهر.</p>' +
       '<div id="dvBody"><div class="empty" style="padding:10px 0"><span class="spin"></span></div></div></div>';
   };
@@ -280,7 +357,10 @@
     var st = i.on
       ? '<span class="tag" style="background:#E7F6EE;color:#0A7A43;font-weight:600">مربوط</span>' + (i.folder ? ' <a href="' + h(i.folder) + '" target="_blank" rel="noopener" style="margin-inline-start:8px">فتح المجلد</a>' : '') + (i.pending ? '<span class="hint" style="margin-inline-start:10px">بانتظار النقل من هذا الجهاز: ' + i.pending + '</span>' : '')
       : '<span class="tag">غير مربوط</span>';
-    body.innerHTML = '<div style="margin-bottom:12px">' + st + '</div>' +
+    var old = i.on && (i.v || 1) < 2
+      ? '<div class="note warn" style="margin-bottom:12px"><b>كود الربط يحتاج تحديثاً</b> لتعمل قراءة الإيصالات المصوّرة وترجمة أسماء الموردين: اضغط «نسخ كود الربط»، الصقه في نفس السكربت مكان القديم واحفظ، شغّل الدالة <b dir="ltr">authorize</b> ووافق على الصلاحيات، ثم <b>Deploy ← Manage deployments ← تعديل ← New version ← Deploy</b>، وبعدها اضغط هنا «حفظ واختبار».</div>'
+      : (i.on ? '<div class="hint" style="margin-bottom:12px">قراءة الإيصالات المصوّرة وترجمة أسماء الموردين مفعّلتان.</div>' : '');
+    body.innerHTML = '<div style="margin-bottom:12px">' + st + '</div>' + old +
       '<details' + (i.on ? '' : ' open') + ' style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:600">طريقة الربط (مرة واحدة)</summary>' +
       '<ol style="margin:8px 0 0;padding-inline-start:20px;line-height:2">' +
       '<li>افتح <b dir="ltr">script.google.com</b> بحساب Google الخاص بالشركة، واضغط <b>New project</b>.</li>' +

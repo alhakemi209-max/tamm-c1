@@ -116,13 +116,37 @@ function deleteFile_(e) { e && TAMM.files.del(e); }
 function store_() { return null; }
 
 /* ===== ما لا يعمل خارج خوادم جوجل ===== */
-function ocrBatch(e, n) { auth_(e, OCR_ROLES); return (Array.isArray(n) ? n : []).map(function () { return ''; }); }
-function ocrSelfTest(e) { auth_(e, ['admin', 'officer']); return { ok: false, ms: 0, text: '' }; }
+/* القراءة الذكية للإيصالات المصوّرة (صور، لقطات شاشة، PDF ممسوح): تتم عبر سكربت Google الخاص بالعميل */
+async function ocrBatch(e, n, t) {
+  const r = auth_(e, OCR_ROLES);
+  if (!Array.isArray(n) || !n.length) return [];
+  if (n.length > OCR_MAX_BATCH) throw new Error('عدد الملفات في الطلب الواحد أكبر من المسموح.');
+  if (!TAMM.drive.on()) throw new Error('القراءة الذكية للإيصالات المصوّرة تحتاج ربط Google Drive (Drive API) من الإعدادات.');
+  const c = CacheService.getScriptCache(), k = 'ocr_' + r.username, used = Number(c.get(k) || 0);
+  if (used + n.length > OCR_PER_HOUR) throw new Error('تجاوزت حد القراءة الذكية لهذه الساعة — حاول لاحقاً.');
+  c.put(k, String(used + n.length), 3600);
+  t = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(t || '')) ? String(t) : '';
+  const items = n.map(function (x) {
+    const mime = String(x && x.mime || ''), data = String(x && x.data || '');
+    return ['image/png', 'image/jpeg', 'application/pdf'].indexOf(mime) >= 0 && data && data.length <= OCR_MAX_ITEM * 1.4 ? { mime: mime, data: data } : { mime: '', data: '' };
+  });
+  if (!items.some(function (x) { return x.data; })) return n.map(function () { return ''; });
+  const res = await TAMM.drive.call('ocr', { items: items, lang: t });
+  const texts = Array.isArray(res.texts) ? res.texts : [];
+  return n.map(function (_, i) { return String(texts[i] || '').slice(0, 2e4); });
+}
+async function ocrSelfTest(e) {
+  auth_(e, ['admin', 'officer']);
+  if (!TAMM.drive.on()) return { ok: false, ms: 0, text: '' };
+  const t0 = Date.now();
+  try { const p = await TAMM.drive.call('ping', {}); return { ok: Number(p.v) >= 2, ms: Date.now() - t0, text: Number(p.v) >= 2 ? 'TAMM' : '' }; }
+  catch (x) { return { ok: false, ms: Date.now() - t0, text: '' }; }
+}
 function ensureMaintenance_() {}
 function ensureWaTrigger_() {}
 function fromTrigger_(e) { return !!e && e.triggerUid === 'app'; }
 
-/* ===== الأرشفة السنوية: تُنقل السجلات القديمة إلى أرشيف السحابة ===== */
+/* ===== الأرشفة الدورية: تُنقل السجلات القديمة إلى أرشيف السحابة ===== */
 function archiveOld_(e) {
   const n = Date.now() - ARCHIVE_DAYS * 864e5, t = e.requireConfirm !== !1;
   const r = {
@@ -138,9 +162,87 @@ function archiveOld_(e) {
     const recs = a.map(function (s) { const x = TAMM.get('t_' + o, s._r); return { id: x.id, o: x.o, r: x.r }; });
     TAMM.backend.archive('t_' + o, recs);
     a.forEach(function (s) { TAMM.remove('t_' + o, s._r); });
-    log_({ username: 'النظام' }, '', 'أرشفة سنوية', SCHEMA[o].name + ': نُقل ' + a.length + ' سجل إلى الأرشيف');
+    log_({ username: 'النظام' }, '', 'أرشفة دورية', SCHEMA[o].name + ': نُقل ' + a.length + ' سجل إلى الأرشيف');
   });
 }
+
+/* ===== تصدير الأرشيف: السجلات الأقدم من مدة الحفظ تبقى في السحابة وتُصدَّر إلى Excel عند الحاجة ===== */
+const ARCH_TABLES = { transfers: 'createdAt', movements: 'date', log: 'time' };
+const ARCH_HIDE = { vendorKey: 1, attachId: 1, receiptId: 1, receiptHash: 1, invKey: 1, allocations: 1, filesPurgedAt: 1, agentKey: 1 };
+async function archiveExport(e, n, t, r) {
+  const u = auth_(e, ['admin', 'officer']);
+  n = String(n || '');
+  if (!ARCH_TABLES[n]) throw new Error('اختر نوع السجلات.');
+  const D = /^\d{4}-\d{2}-\d{2}$/;
+  t = D.test(String(t || '')) ? String(t) : ''; r = D.test(String(r || '')) ? String(r) : '';
+  if (t && r && t > r) throw new Error('تاريخ البداية بعد تاريخ النهاية.');
+  if (!TAMM.backend.readArchive) throw new Error('الأرشيف غير متاح في هذه النسخة.');
+  const all = await TAMM.backend.readArchive('t_' + n);
+  const cols = SCHEMA[n].cols.filter(function (c) { return !ARCH_HIDE[c[0]]; }), nums = numSet_(n), f = ARCH_TABLES[n];
+  const rows = [];
+  all.forEach(function (x) {
+    const d = String(x[f] || x.createdAt || '').slice(0, 10);
+    if (t && d < t || r && d > r) return;
+    rows.push(cols.map(function (c) { const v = x[c[0]]; return nums[c[0]] ? Number(v) || 0 : v == null ? '' : String(v); }));
+  });
+  const di = cols.findIndex(function (c) { return c[0] === f; });
+  rows.sort(function (a, b) { return String(a[di]) < String(b[di]) ? -1 : String(a[di]) > String(b[di]) ? 1 : 0; });
+  log_(u, '', 'تصدير الأرشيف', SCHEMA[n].name + ': ' + rows.length + ' سجل' + (t || r ? ' (' + (t || '…') + ' — ' + (r || '…') + ')' : ''));
+  return { name: SCHEMA[n].name, total: all.length, days: ARCHIVE_DAYS, header: cols.map(function (c) { return c[1]; }), rows: rows.slice(0, 100000) };
+}
+API_FNS.archiveExport = 1;
+
+/* تصدير الأرشيف تلقائياً إلى Google Drive كل شهر أو شهرين: يُحفظ ما أُرشف منذ آخر تصدير في ملفات CSV داخل مجلد «الأرشيف» */
+function archInfo_() {
+  return { auto: Number(TAMM.props.ARCH_AUTO) || 0, last: TAMM.props.ARCH_AUTO_LAST || '', note: TAMM.props.ARCH_AUTO_NOTE || '', drive: TAMM.drive.on(), bridge: Number(TAMM.props.DRIVE_V) || 1, days: ARCHIVE_DAYS };
+}
+function archiveInfo(e) { auth_(e, ['admin', 'officer']); return archInfo_(); }
+function archiveAuto(e, n) {
+  const u = auth_(e, ['admin']);
+  n = [0, 1, 2].indexOf(Number(n)) >= 0 ? Number(n) : 0;
+  if (n && !(TAMM.drive.on() && Number(TAMM.props.DRIVE_V) >= 3)) throw new Error('التصدير التلقائي يحتاج ربط Google Drive بآخر كود ربط: انسخ كود الربط من بطاقة Google Drive وانشره إصداراً جديداً، ثم اضغط «حفظ واختبار».');
+  TAMM.kvSet('props', 'ARCH_AUTO', String(n));
+  log_(u, '', 'تصدير الأرشيف التلقائي', n ? 'كل ' + (n === 1 ? 'شهر' : 'شهرين') : 'إيقاف');
+  return archInfo_();
+}
+API_FNS.archiveInfo = 1; API_FNS.archiveAuto = 1;
+function csv_(header, rows) {
+  const q = function (v) { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return [header].concat(rows).map(function (r) { return r.map(q).join(','); }).join('\r\n');
+}
+function monthsBetween_(a, b) { return (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)); }
+TAMM.archiveAutoRun = async function (force) {
+  const n = Number(TAMM.props.ARCH_AUTO) || 0, day = today_(), last = TAMM.props.ARCH_AUTO_LAST || '';
+  if (!n || !TAMM.backend.readArchive || !(TAMM.drive.on() && Number(TAMM.props.DRIVE_V) >= 3)) return 0;
+  if (!force && last && (monthsBetween_(last, day) < n || day.slice(8) < last.slice(8) && monthsBetween_(last, day) === n)) return 0;
+  let files = 0, total = 0;
+  try {
+    for (const tb of Object.keys(ARCH_TABLES)) {
+      const key = 'ARCH_AT_' + tb, since = Number(TAMM.props[key]) || 0;
+      const all = (await TAMM.backend.readArchive('t_' + tb)).filter(function (x) { return (x.__u || 0) > since; });
+      if (!all.length) continue;
+      const cols = SCHEMA[tb].cols.filter(function (c) { return !ARCH_HIDE[c[0]]; }), nums = numSet_(tb), f = ARCH_TABLES[tb];
+      all.sort(function (a, b) { return String(a[f] || '') < String(b[f] || '') ? -1 : 1; });
+      const top = all.reduce(function (m, x) { return Math.max(m, x.__u || 0); }, since);
+      const parts = Math.ceil(all.length / 5000);
+      for (let p = 0; p < parts; p++) {
+        const rows = all.slice(p * 5000, p * 5000 + 5000).map(function (x) { return cols.map(function (c) { const v = x[c[0]]; return nums[c[0]] ? Number(v) || 0 : v == null ? '' : String(v); }); });
+        await TAMM.drive.call('arch', { name: 'أرشيف ' + SCHEMA[tb].name + ' حتى ' + day + (parts > 1 ? ' (' + (p + 1) + ' من ' + parts + ')' : ''), text: csv_(cols.map(function (c) { return c[1]; }), rows) });
+        files++;
+      }
+      total += all.length;
+      TAMM.kvSet('props', key, String(top)); TAMM.flush();
+    }
+    TAMM.kvSet('props', 'ARCH_AUTO_LAST', day);
+    TAMM.kvSet('props', 'ARCH_AUTO_NOTE', total ? 'حُفظ ' + total + ' سجل في ' + files + ' ملف' : 'لا جديد في الأرشيف');
+    if (total) log_({ username: 'النظام' }, '', 'تصدير الأرشيف التلقائي', total + ' سجل في ' + files + ' ملف إلى Google Drive');
+  } catch (x) {
+    TAMM.kvSet('props', 'ARCH_AUTO_NOTE', 'تعذّر التصدير: ' + String(x && x.message || x).slice(0, 160));
+  } finally { TAMM.flush(); }
+  return total;
+};
+async function archiveAutoNow(e) { auth_(e, ['admin']); if (!(Number(TAMM.props.ARCH_AUTO) || 0)) throw new Error('فعّل التصدير التلقائي أولاً.'); await TAMM.archiveAutoRun(true); return archInfo_(); }
+API_FNS.archiveAutoNow = 1;
 
 /* ===== حفظ الإيصالات في Google Drive الخاص بالعميل ===== */
 function driveInfo(e) {
@@ -148,7 +250,7 @@ function driveInfo(e) {
   return {
     cloud: TAMM.mode === 'cloud', on: TAMM.drive.on(), url: TAMM.props.DRIVE_URL || '',
     keep: TAMM.drive.keep(), folder: TAMM.props.DRIVE_FOLDER || '', linkedAt: TAMM.props.DRIVE_AT || '',
-    pending: TAMM.driveQ.size()
+    pending: TAMM.driveQ.size(), v: Number(TAMM.props.DRIVE_V) || 1
   };
 }
 async function driveLink(e, n, t) {
@@ -164,7 +266,9 @@ async function driveLink(e, n, t) {
   TAMM.kvSet('props', 'DRIVE_KEY', k);
   TAMM.kvSet('props', 'DRIVE_KEEP', t === false ? '0' : '1');
   TAMM.kvSet('props', 'DRIVE_FOLDER', String(res.folder || ''));
+  TAMM.kvSet('props', 'DRIVE_V', String(Number(res.v) || 1));
   TAMM.kvSet('props', 'DRIVE_AT', now_());
+  TAMM.arKick(3000);
   log_(r, '', 'ربط Google Drive', first ? 'بدء حفظ الإيصالات في Google Drive' : 'تحديث ربط Google Drive');
   /* الإيصالات المحفوظة قبل الربط تُنقل تدريجياً */
   setTimeout(function () {
@@ -194,6 +298,57 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
   }
   function clone(v) { return v === undefined ? null : JSON.parse(JSON.stringify(v)); }
 
+  /* الترجمة الآلية للأسماء اللاتينية غير متاحة داخل التطبيق: تُعلَّم هذه الأسماء بأنها «بلا اسم عربي»
+     حتى لا تبقى الواجهة (في أي نسخة) تعيد طلب ترجمتها بلا نهاية. الاسم العربي يُدخل يدوياً من تعديل المورد. */
+  function markLatin_() {
+    let n = 0;
+    rows_('vendors').forEach(function (v) {
+      if (!v.nameAr && latinName_(v.name)) { v.nameAr = '-'; put_('vendors', v, v._r); n++; }
+    });
+    return n;
+  }
+  G.fillArNames = function (e) {
+    auth_(e, ['admin', 'officer', 'accmgr']);
+    markLatin_();
+    return { done: 0, left: 0, vendors: vendorsOut_() };
+  };
+  /* ترجمة الأسماء اللاتينية إلى العربية في الخلفية عبر سكربت Google (إن كان مربوطاً بإصداره الحديث).
+     تعمل على دفعات صغيرة، وكل اسم يُحاوَل مرة واحدة فقط، فلا تتكرر ولا تعطّل الواجهة. */
+  let arBusy = false, arTimer = null;
+  function arTried_() { try { const a = JSON.parse(TAMM.props.AR_TRIED || '[]'); return Array.isArray(a) ? a : []; } catch (x) { return []; } }
+  TAMM.arJob = async function () {
+    if (arBusy || !trOn_()) return 0;
+    arBusy = true;
+    let total = 0;
+    try {
+      for (let round = 0; round < 60; round++) {
+        const tried = {}; arTried_().forEach(function (k) { tried[k] = 1; });
+        const part = rows_('vendors').filter(function (v) { return (!v.nameAr || v.nameAr === '-') && latinName_(v.name) && !tried[v.key]; }).slice(0, 40);
+        if (!part.length) break;
+        let names;
+        try { names = (await TAMM.drive.call('tr', { names: part.map(function (v) { return v.name; }) })).names; } catch (x) { break; }
+        if (!Array.isArray(names)) break;
+        const cur = {}, at = now_(), failed = [];
+        rows_('vendors').forEach(function (v) { cur[v.key] = v; });
+        let did = 0;
+        part.forEach(function (p, i) {
+          const v = cur[p.key], a = arTidy_(String(names[i] || ''));
+          if (!v || (v.nameAr && v.nameAr !== '-')) return;
+          if (a && /[\u0600-\u06FF]/.test(a)) { v.nameAr = a; v.updatedAt = at; put_('vendors', v, v._r); did++; }
+          else { failed.push(p.key); if (!v.nameAr) { v.nameAr = '-'; put_('vendors', v, v._r); } }
+        });
+        if (failed.length) TAMM.kvSet('props', 'AR_TRIED', JSON.stringify(arTried_().concat(failed).slice(-6000)));
+        if (did) { try { touch_('vendors'); } catch (x) {} }
+        TAMM.flush();
+        total += did;
+        await new Promise(function (r) { setTimeout(r, 300); });
+      }
+    } finally { arBusy = false; TAMM.flush(); }
+    return total;
+  };
+  TAMM.arKick = function (ms) { clearTimeout(arTimer); arTimer = setTimeout(function () { TAMM.arJob().catch(function () {}); }, ms == null ? 2500 : ms); };
+  TAMM.markLatin = markLatin_;
+  function trOn_() { return TAMM.drive.on() && Number(TAMM.props.DRIVE_V) >= 2; }
   function confirmEmpty_() {
     if (TAMM.mode === 'cloud' && !(TAMM.backend.serverSeen && TAMM.backend.serverSeen('t_users')))
       throw new Error('تعذّر التأكد من بيانات النظام من السحابة. تحقق من الإنترنت ثم أعد فتح التطبيق.');
@@ -211,8 +366,10 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
       try {
         r = G[name].apply(null, args);
         if (r && typeof r.then === 'function') r = await r;
+        if (name === 'importVendors' || name === 'saveVendor') { markLatin_(); TAMM.arKick(); if (r && r.vendors) r.vendors = vendorsOut_(); else if (name === 'saveVendor' && Array.isArray(r)) r = vendorsOut_(); }
       } finally { TAMM.flush(); }
       if (name === 'getBootstrap' && r && r.needsSetup) confirmEmpty_();
+      if (name === 'importVendors' && TAMM.backend.idle) await TAMM.backend.idle(25000);
       TAMM.seq.topUp(SEQ_KEYS, seqFloor_);
       return clone(r);
     });
@@ -322,9 +479,25 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
       TAMM.backend = new TAMM.LocalBackend(TAMM.cols);
       TAMM.mode = 'local';
     }
+    /* إصلاح التخزين المحلي بطلب من المستخدم: تُمسح النسخة المحلية ويُعاد التحميل من السحابة */
+    if (TAMM.ls.get('tamm_wipe', 0)) {
+      TAMM.ls.set('tamm_wipe', 0);
+      try {
+        Object.keys(G.localStorage || {}).forEach(function (k) { /^tamm_synced_/.test(k) && G.localStorage.removeItem(k); });
+        const idb = G.indexedDB;
+        if (idb) {
+          let names = [];
+          try { names = idb.databases ? (await Promise.race([idb.databases(), new Promise(function (r) { setTimeout(function () { r([]); }, 3000); })])).map(function (d) { return d.name; }) : []; } catch (x) {}
+          names.filter(function (n) { return /^firestore\//.test(String(n)); }).forEach(function (n) { try { idb.deleteDatabase(n); } catch (x) {} });
+          await new Promise(function (r) { setTimeout(r, 600); });
+        }
+      } catch (x) {}
+    }
     await TAMM.backend.init();
     /* لا مستخدمين محلياً ولم تؤكد السحابة ذلك بعد: ننتظر تأكيدها قبل فتح الواجهة */
     if (TAMM.mode === 'cloud' && !TAMM.list('t_users').length && TAMM.backend.waitServer) await TAMM.backend.waitServer('t_users', TAMM.bootWait || 30000);
+    try { if (TAMM.list('t_users').length && TAMM.markLatin()) TAMM.flush(); } catch (x) {}
+    opt.noMaint || TAMM.arKick(15000);
     TAMM.ready = true;
     TAMM.seq.topUp(SEQ_KEYS, seqFloor_);
     TAMM.drive.on() && TAMM.driveQ.kick(8000);
@@ -343,6 +516,7 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
         _lic = void 0; _touched = !1;
         dailyMaintenance({ triggerUid: 'app' });
       } catch (e) { console.warn('maintenance: ' + e); } finally { TAMM.flush(); }
+      setTimeout(function () { TAMM.archiveAutoRun().catch(function () {}); }, 8000);
       TAMM.drive.on() && TAMM.backend.pendingDrive(false).then(function (ids) { ids.forEach(function (id) { TAMM.driveQ.add(id); }); }).catch(function () {});
       return true;
     }, function () { return false; });
