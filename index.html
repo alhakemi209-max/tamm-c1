@@ -33,6 +33,8 @@ body{overflow-x:clip}
 .chat-fab{bottom:calc(max(6px,env(safe-area-inset-bottom,0px)) + 80px)}
 }
 </style><style id="skin">
+/* الضغط على الأزرار والتبويبات لا يظلّل نصوصها */
+.top,.tabs,.tab,.btn,.ibtn,.chip,.dchip,.seg,.stat,.ai-fab,.chat-fab,label,th{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 /* المظهر الزجاجي الداكن */
 html[data-theme=dark]{--bg:#060d22;--surface:#0e1a38;--surface-2:#13234a;--line:#203560;--line-2:#2c4478;--ink:#EAF1FF;--ink-2:#B4C2E0;--ink-3:#8392B5;--accent:#4FB8FF;--accent-2:#7ACBFF;--accent-ink:#04122E;--accent-soft:#0F2650;--glow:#47C6FF;--glass:linear-gradient(180deg,rgba(26,44,92,.62),rgba(11,22,52,.72));--gline:rgba(120,175,255,.2);--r:16px;color-scheme:dark}
 html[data-theme=dark] body{background:radial-gradient(900px 600px at 90% -10%,#12306e 0%,transparent 60%),radial-gradient(700px 500px at -10% 110%,#0b2a5c 0%,transparent 60%),#060d22 fixed;color:var(--ink)}
