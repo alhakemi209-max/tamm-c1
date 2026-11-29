@@ -16,6 +16,8 @@ function rows_(e) {
       const f = cols[u][0], l = r[f];
       s[f] = nums[f] ? Number(l) || 0 : l == null ? '' : String(l);
     }
+    /* مدير الفرع المسموح له برفع الحوالات يُعامَل كمحاسب فرع في فروعه، وتبقى صلاحيته المسجّلة كما هي */
+    if (e === 'users' && s.role === 'brmgr' && s.canUpload === 'نعم') { s._role = 'brmgr'; s.role = 'branch'; }
     s[first] !== '' && out.push(s);
   }
   return out;
@@ -27,6 +29,7 @@ function put_(e, n, t) {
     if (nums[f]) { const v = Number(n[f]) || 0; v && (r[f] = v); }
     else { const v = n[f] == null ? '' : String(n[f]); v !== '' && (r[f] = v); }
   }
+  if (e === 'users' && n._role) r.role = n._role;
   const ex = t ? TAMM.get('t_' + e, t) : null, id = t ? String(t) : TAMM.newId();
   TAMM.put('t_' + e, id, ex ? ex.o : TAMM.newOrder(), r);
   n._r = id;
@@ -61,6 +64,7 @@ function replaceAll_(e, n) {
       if (nums[f]) { const v = Number(s[f]) || 0; v && (r[f] = v); }
       else { const v = s[f] == null ? '' : String(s[f]); v !== '' && (r[f] = v); }
     }
+    if (e === 'users' && s._role) r.role = s._role;
     return { s: s, id: id, r: r };
   });
   cur.forEach(function (rec) { used[rec.id] || TAMM.remove(c, rec.id); });

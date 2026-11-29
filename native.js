@@ -433,10 +433,12 @@
   window.tammTheme = applyTheme;
   if (lsG('tamm_theme')) { try { applyTheme(lsG('tamm_theme')); } catch (e) {} }
   st.speak = lsG('tamm_ai_speak') === '1';
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, TTS = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+  /* في الآيفون والآيباد التعرّف على الصوت داخل الصفحة يعلّق التطبيق، فيُستخدم ميكروفون لوحة المفاتيح بدلاً منه */
+  var IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
+  var SR = IOS ? null : (window.SpeechRecognition || window.webkitSpeechRecognition), TTS = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
   function say(t) {
     if (!st.speak || !TTS) return;
-    try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).replace(/[*#_`]/g, '').slice(0, 600)); u.lang = 'ar-SA'; speechSynthesis.speak(u); } catch (e) {}
+    setTimeout(function () { try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).replace(/[*#_`]/g, '').slice(0, 600)); u.lang = 'ar-SA'; speechSynthesis.speak(u); } catch (e) {} }, 0);
   }
   function doAction(a, i) {
     if (!a) return;
@@ -477,8 +479,8 @@
   var box = null;
   var CHIPS = ['ملخص تحويلات هذا الشهر حسب الفرع', 'رتّب لي الطلبات المهمة أولاً', 'لماذا لم يُربط آخر إيصال بمورده؟', 'فعّل الوضع الليلي', 'انقلني إلى شاشة الحوالات'];
   function place() {
-    var c = document.querySelector('#chatFab'), up = c && !c.hidden && c.offsetParent !== null;
-    fab.style.bottom = up ? 'calc(max(18px,env(safe-area-inset-bottom,0px)) + 58px)' : 'max(18px,env(safe-area-inset-bottom,0px))';
+    var c = document.querySelector('#chatFab'), r = c && !c.hidden ? c.getBoundingClientRect() : null, up = !!r && r.width > 0 && r.height > 0;
+    fab.style.bottom = up ? Math.max(18, Math.round(window.innerHeight - r.top) + 12) + 'px' : 'max(18px,env(safe-area-inset-bottom,0px))';
   }
   function draw() {
     if (!box) return;
@@ -497,7 +499,7 @@
       box = document.createElement('aside');
       box.className = 'ai-box'; box.setAttribute('dir', 'rtl');
       box.innerHTML = '<div class="ai-h"><b>تم · المساعد<small>' + h(st.info && st.info.model || '') + '</small></b>' + (TTS ? '<button type="button" data-spk title="قراءة الرد بصوت"></button>' : '') + '<button type="button" data-new>محادثة جديدة</button><button type="button" data-x aria-label="إغلاق">×</button></div><div class="ai-b"></div>' +
-        '<form class="ai-f"><button type="button" class="ic" data-att title="إضافة مورد من صورة شهادة الآيبان" aria-label="إرفاق صورة آيبان">📎</button>' + (SR ? '<button type="button" class="ic" data-mic title="تحدّث" aria-label="إملاء صوتي">🎤</button>' : '') + '<textarea placeholder="اكتب أو تحدّث: يا تم…" maxlength="1500"></textarea><button type="submit" data-send>إرسال</button><input type="file" accept="image/*" hidden></form>';
+        '<form class="ai-f"><button type="button" class="ic" data-att title="إضافة مورد من صورة شهادة الآيبان" aria-label="إرفاق صورة آيبان">📎</button>' + (SR ? '<button type="button" class="ic" data-mic title="تحدّث" aria-label="إملاء صوتي">🎤</button>' : '') + '<textarea placeholder="' + (IOS ? 'اكتب، أو اضغط ميكروفون لوحة المفاتيح…' : 'اكتب أو تحدّث: يا تم…') + '" maxlength="1500"></textarea><button type="submit" data-send>إرسال</button><input type="file" accept="image/*" hidden></form>';
       document.body.appendChild(box);
       var ta = box.querySelector('textarea');
       box.querySelector('[data-x]').onclick = function () { box.hidden = true; st.open = false; fab.hidden = false; };
@@ -513,7 +515,9 @@
         r.onresult = function (ev) { var t = ''; for (var k = 0; k < ev.results.length; k++) t += ev.results[k][0].transcript; fin = t; ta.value = base + t; };
         r.onerror = function (ev) { st.rec = null; mic.classList.remove('on'); var c = ev && ev.error || ''; if (c !== 'no-speech' && c !== 'aborted') { st.msgs.push({ r: 'a', err: true, t: c === 'not-allowed' || c === 'service-not-allowed' ? 'لم يُسمح باستخدام الميكروفون على هذا الجهاز. اكتب سؤالك، أو استخدم زر الميكروفون في لوحة مفاتيح الجوال.' : 'الإملاء الصوتي غير متاح على هذا الجهاز. اكتب سؤالك، أو استخدم زر الميكروفون في لوحة مفاتيح الجوال.' }); draw(); } };
         r.onend = function () { st.rec = null; mic.classList.remove('on'); if (fin.trim()) ask(ta.value); };
+        var live = false; r.onstart = r.onaudiostart = function () { live = true; };
         try { r.start(); st.rec = r; mic.classList.add('on'); } catch (e) { st.rec = null; }
+        setTimeout(function () { if (st.rec === r && !live) { try { r.abort(); } catch (e) {} st.rec = null; mic.classList.remove('on'); st.msgs.push({ r: 'a', err: true, t: 'الإملاء الصوتي لم يبدأ على هذا الجهاز. اكتب سؤالك، أو استخدم زر الميكروفون في لوحة مفاتيح الجوال.' }); draw(); } }, 5000);
       };
       var fileIn = box.querySelector('input[type=file]');
       box.querySelector('[data-att]').onclick = function () { if (!st.busy) fileIn.click(); };
@@ -582,6 +586,7 @@
     fab.hidden = !(st.info && st.info.on) || st.open;
   }
   new MutationObserver(function () { clearTimeout(sync._t); sync._t = setTimeout(sync, 150); }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  window.addEventListener('resize', function () { if (!fab.hidden) place(); });
   window.aiRefresh = function () { st.tok = ''; sync(); };
 
   /* بطاقة إعداد المساعد (مدير النظام) */
@@ -727,4 +732,35 @@
       });
     }).catch(function (e) { t.disabled = false; msg(e.message, true); });
   });
+})();
+
+/* تثبيت عناوين الجداول تحت الشريط العلوي عند النزول في الصفحة (مع بقاء التمرير الأفقي للجدول) */
+(function () {
+  var topH = 0, queued = false;
+  function setTop() { var t = document.querySelector('.top'); topH = t && t.offsetParent !== null ? t.offsetHeight : 0; if (topH) document.documentElement.style.setProperty('--topH', topH + 'px'); }
+  function run() {
+    queued = false;
+    var wide = window.innerWidth > 720, heads = document.querySelectorAll('.tbl-wrap > table > thead, .gwrap > table > thead');
+    for (var i = 0; i < heads.length; i++) {
+      var hd = heads[i], tb = hd.parentNode, off = 0;
+      if (wide && hd.offsetParent !== null) {
+        var r = tb.getBoundingClientRect(), hh = hd.offsetHeight;
+        off = Math.max(0, Math.min(topH - r.top, r.height - hh * 2));
+      }
+      if (hd._off === off) continue;
+      hd._off = off;
+      var ths = hd.querySelectorAll('th');
+      for (var k = 0; k < ths.length; k++) { ths[k].style.transform = off ? 'translateY(' + Math.round(off) + 'px)' : ''; ths[k].classList.toggle('stk', off > 0); }
+    }
+  }
+  function ask() { if (!queued) { queued = true; (window.requestAnimationFrame || setTimeout)(run); } }
+  function hook() {
+    var t = document.querySelector('.top'); if (!t) return setTimeout(hook, 500);
+    setTop();
+    if (window.ResizeObserver) new ResizeObserver(function () { setTop(); ask(); }).observe(t);
+    window.addEventListener('resize', function () { setTop(); ask(); });
+    window.addEventListener('scroll', ask, { passive: true });
+    new MutationObserver(ask).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook); else hook();
 })();
