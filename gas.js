@@ -74,6 +74,11 @@
   TAMM.onRemote = function (c) {
     if (c === 'live' || c === 't_log' || c === 't_users') return;
     cacheMem[c === 't_messages' ? 'crev' : 'rev'] = { v: Date.now() + '-r' + (revN++), x: Date.now() + 216e5 };
+    /* أبلغ الواجهة فوراً بدل انتظار الفحص الدوري، فتظهر الحوالات والطلبات الجديدة خلال ثانية */
+    clearTimeout(TAMM._nudgeT);
+    TAMM._nudgeT = setTimeout(function () {
+      try { var P = G.parent; if (P && P !== G && typeof P.pulseTick === 'function') P.pulseTick(); } catch (e) {}
+    }, 350);
   };
   TAMM.flush = function () {
     if (!TAMM.ops.length || !TAMM.backend) return;
@@ -319,7 +324,10 @@
     AI_URL: 'رابط خدمة الذكاء الاصطناعي غير صحيح.',
     AI_MODEL: 'اسم النموذج غير صحيح.',
     AI_KEY: 'مفتاح الخدمة غير صحيح الشكل.',
-    AI_EMPTY: 'لا يوجد سؤال.'
+    AI_EMPTY: 'لا يوجد سؤال.',
+    PUSH_SA: 'ملف مفتاح الإشعارات غير صحيح. نزّله من Firebase: إعدادات المشروع ← حسابات الخدمة ← إنشاء مفتاح خاص جديد، ثم الصق محتواه كاملاً.',
+    PUSH_PROJECT: 'ملف مفتاح الإشعارات تابع لمشروع Firebase آخر. نزّله من مشروع هذا النظام.',
+    PUSH_OFF: 'الإشعارات غير مفعّلة في سكربت Google.'
   };
   TAMM.drive = {
     on: function () { return !!(TAMM.props.DRIVE_URL && TAMM.props.DRIVE_KEY); },
@@ -330,7 +338,7 @@
       if (!url || !key) return Promise.reject(new Error('لم يتم ربط Google Drive بعد.'));
       var body = JSON.stringify(Object.assign({ a: action, k: key }, payload || {}));
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' || action === 'ocr' || action === 'arch' || action === 'ai' ? 120000 : 40000);
+      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' || action === 'ocr' || action === 'arch' || action === 'ai' || action === 'push' ? 120000 : 40000);
       return G.fetch(url, { method: 'POST', body: body, redirect: 'follow', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
         .then(function (r) { return r.text(); }, function () { throw new Error('تعذّر الاتصال بـ Google Drive. تحقق من الإنترنت ومن رابط السكربت.'); })
         .then(function (txt) {
@@ -338,6 +346,7 @@
           var j = null;
           try { j = JSON.parse(txt); } catch (e) { j = null; }
           if (!j || typeof j !== 'object') throw new Error('رابط سكربت Google Drive لا يسمح بالدخول. عند النشر اختر Who has access: Anyone.');
+          if (!j.ok && /^PUSH_AUTH/.test(String(j.error))) throw new Error('تعذّر الدخول لخدمة الإشعارات بمفتاح Firebase (' + String(j.error).slice(10, 90) + '). أنشئ مفتاحاً جديداً والصقه.');
           if (!j.ok) throw new Error(DRIVE_ERR[j.error] || ('Google Drive: ' + String(j.error || 'خطأ غير معروف').slice(0, 120)));
           return j;
         }, function (e) { clearTimeout(t); throw e; });

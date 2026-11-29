@@ -524,6 +524,146 @@ function updateSet(e, url) {
 }
 API_FNS.updateInfo = 1; API_FNS.updateSet = 1;
 
+/* التحويل له إيصال فعلاً: مرفق به مباشرة أو بحوالة البنك المرتبطة به */
+let _rcMv = null, _rcAt = 0;
+function rcHas_(t) {
+  if (!t) return false;
+  if (t.receiptId) return true;
+  if (!t.movementId) return false;
+  if (!_rcMv || Date.now() - _rcAt > 1500) { _rcMv = {}; rows_('movements').forEach(function (m) { if (m.receiptId) _rcMv[m.id] = 1; }); _rcAt = Date.now(); }
+  return !!_rcMv[t.movementId];
+}
+
+/* ---------- الإشعارات خارج التطبيق (أندرويد والآيفون) ----------
+   كل مستخدم يفعّلها أو يوقفها من جهازه، وتُرسل عبر سكربت Google المرتبط بالنظام. */
+function pushOn_() { return TAMM.props.PUSH_ON === '1' && TAMM.drive.on() && Number(TAMM.props.DRIVE_V) >= 5; }
+function pushKey_(n) { return 'PUSH_U_' + String(n || '').replace(/[^A-Za-z0-9._\-@]/g, '_'); }
+function pushTid_(t) { t = String(t || ''); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) + t.length.toString(36); }
+function pushPrefs_(n) { try { const o = JSON.parse(TAMM.props[pushKey_(n)] || '{}'); return o && o.t && typeof o.t === 'object' ? o : { t: {} }; } catch (x) { return { t: {} }; } }
+function pushSave_(n, o) { TAMM.kvSet('props', pushKey_(n), Object.keys(o.t).length ? JSON.stringify(o) : null); }
+function pushDrop_(tids, except) {
+  Object.keys(TAMM.props).forEach(function (k) {
+    if (k.indexOf('PUSH_U_') !== 0 || k === except) return;
+    let o; try { o = JSON.parse(TAMM.props[k]); } catch (x) { return; }
+    if (!o || !o.t) return;
+    let ch = false;
+    tids.forEach(function (id) { if (o.t[id]) { delete o.t[id]; ch = true; } });
+    if (ch) TAMM.kvSet('props', k, Object.keys(o.t).length ? JSON.stringify(o) : null);
+  });
+}
+function pushInfo(e, tok) {
+  const u = auth_(e), pr = pushPrefs_(u.username), c = TAMM.cfg || {};
+  return {
+    on: pushOn_(), admin: u.role === 'admin', drive: TAMM.drive.on(), bridge: Number(TAMM.props.DRIVE_V) || 1,
+    mine: !!(tok && pr.t[pushTid_(tok)]), devices: Object.keys(pr.t).length, err: u.role === 'admin' ? (TAMM._pushErr || '') : '',
+    web: { apiKey: c.apiKey || '', projectId: c.projectId || '', messagingSenderId: c.messagingSenderId || '', appId: c.appId || '', vapid: TAMM.props.PUSH_VAPID || '' }
+  };
+}
+function pushReg(e, n) {
+  const u = auth_(e); n = n || {};
+  const t = String(n.token || ''), p = n.platform === 'web' ? 'web' : 'android';
+  if (t.length < 20 || t.length > 4096 || /\s/.test(t)) throw new Error('تعذّر تسجيل هذا الجهاز للإشعارات.');
+  const pr = pushPrefs_(u.username), id = pushTid_(t);
+  if (n.on) {
+    if (!pushOn_()) throw new Error('الإشعارات غير مفعّلة في النظام بعد. يفعّلها مدير النظام من الإعدادات.');
+    pr.t[id] = { t: t, p: p, at: now_() };
+    const ids = Object.keys(pr.t).sort(function (a, b) { return String(pr.t[b].at).localeCompare(String(pr.t[a].at)); });
+    ids.slice(8).forEach(function (k) { delete pr.t[k]; });
+    pushDrop_([id], pushKey_(u.username));
+  } else delete pr.t[id];
+  pushSave_(u.username, pr); TAMM.flush();
+  return pushInfo(e, t);
+}
+async function pushSetup(e, n) {
+  const u = auth_(e, ['admin']); n = n || {};
+  if (!TAMM.drive.on()) throw new Error('الإشعارات تعمل عبر سكربت Google: اربط Google Drive أولاً من البطاقة أعلاه.');
+  let ping = {};
+  try { ping = await TAMM.drive.call('ping', {}); TAMM.kvSet('props', 'DRIVE_V', String(Number(ping.v) || 1)); } catch (x) {}
+  if (Number(TAMM.props.DRIVE_V) < 5) throw new Error('كود الربط في Google قديم ولا يدعم الإشعارات: من بطاقة Google Drive اضغط «نسخ كود الربط»، الصقه في السكربت مكان القديم واحفظ، ثم نشر ← إدارة عمليات النشر ← تعديل ← إصدار جديد ← نشر. بعدها أعد المحاولة هنا.');
+  if (n.off) { try { await TAMM.drive.call('pushset', { off: 1 }); } catch (x) {} TAMM.kvSet('props', 'PUSH_ON', '0'); TAMM.flush(); log_(u, '', 'الإشعارات', 'إيقاف'); return pushInfo(e); }
+  const sa = String(n.sa || '').trim(), vapid = String(n.vapid || '').trim();
+  if (vapid && !/^[A-Za-z0-9_\-]{80,100}$/.test(vapid)) throw new Error('مفتاح إشعارات الويب غير صحيح. انسخه من Firebase: إعدادات المشروع ← Cloud Messaging ← Web Push certificates ← Key pair.');
+  if (sa) await TAMM.drive.call('pushset', { sa: sa, project: (TAMM.cfg || {}).projectId || '' });
+  else if (!ping.push) throw new Error('الصق محتوى ملف مفتاح حساب الخدمة من Firebase.');
+  if (vapid) TAMM.kvSet('props', 'PUSH_VAPID', vapid);
+  TAMM.kvSet('props', 'PUSH_ON', '1'); TAMM._pushErr = ''; TAMM.flush();
+  log_(u, '', 'الإشعارات', 'تفعيل');
+  return pushInfo(e);
+}
+async function pushTest(e) {
+  const u = auth_(e), pr = pushPrefs_(u.username), to = Object.keys(pr.t).map(function (k) { return { t: pr.t[k].t, p: pr.t[k].p }; });
+  if (!pushOn_()) throw new Error('الإشعارات غير مفعّلة في النظام بعد.');
+  if (!to.length) throw new Error('فعّل الإشعارات على جهازك أولاً.');
+  const r = await TAMM.drive.call('push', { msgs: [{ to: to, title: 'تم للتحويلات', body: 'تجربة إشعار ✓ ستصلك إشعارات النظام هنا.', tag: 'tamm-test' }] });
+  if (r.bad && r.bad.length) { pushDrop_(r.bad.map(pushTid_)); TAMM.flush(); }
+  if (!r.sent) throw new Error('لم يصل الإشعار' + (r.errors && r.errors[0] ? ': ' + r.errors[0] : '. أعد تفعيل الإشعارات على جهازك.'));
+  return { sent: r.sent };
+}
+function logout(e) {
+  try { const u = authLite_(e), t = TAMM.ls.get('tamm_push_tok', ''); if (t) { const pr = pushPrefs_(u.username), id = pushTid_(t); if (pr.t[id]) { delete pr.t[id]; pushSave_(u.username, pr); TAMM.flush(); } } } catch (x) {}
+  return true;
+}
+API_FNS.pushInfo = 1; API_FNS.pushReg = 1; API_FNS.pushSetup = 1; API_FNS.pushTest = 1; API_FNS.logout = 1;
+
+let _pushQ = [];
+const PUSH_TXT = { 'رسالة من الفرع': 'رسالة جديدة من الفرع', 'رسالة من المسؤول': 'رسالة جديدة من مسؤول التحويلات', 'تسجيل حوالة': 'حوالة واردة', 'تسجيل التحويل': 'حوالة واردة', 'إرجاع للفرع': 'طلب مُعاد للتعديل', 'رفض المدير المالي': 'رفض المدير المالي طلباً', 'اعتماد المدير المالي': 'اعتُمد طلب', 'بدء التنفيذ': 'بدأ تنفيذ طلب', 'تحديث رصيد الفرع': 'تحديث رصيد الفرع', 'رفع الطلب': 'طلب تحويل جديد', 'رفع تحويل مركزي': 'تحويل مركزي جديد', 'تعديل وإعادة إرسال': 'طلب أُعيد إرساله', 'إلغاء الطلب': 'أُلغي طلب', 'تأكيد استلام الإيصال': 'الفرع أكّد استلام إيصال', 'تذكير المسؤول': 'تذكير من الفرع' };
+(function (G) {
+  const orig = G.events_;
+  if (typeof orig !== 'function') return;
+  G.events_ = function (list) {
+    orig.apply(this, arguments);
+    try {
+      if (!pushOn_()) return;
+      (list || []).forEach(function (i) {
+        const a = EVT[i.action];
+        if (!a || (a === 'b' || a === 'cb') && !i._b && !i._b2) return;
+        _pushQ.push({ a: a, k: i.action, b: i._b || '', b2: i._b2 || '', x: String(i._x || i.details || '').slice(0, 110), by: i.username });
+      });
+    } catch (x) {}
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+function pushFor_(u, d) {
+  if (d.by === u.username) return false;
+  if (d.a === 'o') return OFFICE_ROLES.indexOf(u.role) >= 0;
+  if (d.a === 'c') return CHAT_OFFICE.indexOf(u.role) >= 0;
+  if (d.a === 'cb') return u.role === 'branch' && inBr_(u, d.b);
+  return scoped_(u) ? inBr_(u, d.b) || inBr_(u, d.b2) : false;
+}
+function pushShort_(x) { return String(x || '').replace(/\.00(?=\s*ر\.س)/g, '').replace(/\s*ر\.س/g, '').replace(/\s+—\s+/g, ' ').trim(); }
+function pushText_(ev) {
+  const kinds = {}; ev.forEach(function (d) { kinds[PUSH_TXT[d.k] || d.k] = (kinds[PUSH_TXT[d.k] || d.k] || 0) + 1; });
+  const names = Object.keys(kinds), brs = ev.map(function (d) { return d.b; }).filter(function (b, i, a) { return b && a.indexOf(b) === i; });
+  const list = ev.map(function (d) { return pushShort_(d.x); }).filter(Boolean), more = list.length > 4 ? ' · +' + (list.length - 4) + ' أخرى' : '';
+  let title;
+  if (names.length === 1) {
+    const k = names[0], n = kinds[k];
+    title = (n > 1 ? (k === 'حوالة واردة' ? n + ' حوالات واردة' : k + ' (' + n + ')') : k) + (brs.length === 1 ? ' — ' + brs[0] : '');
+  } else title = ev.length + ' تحديثات جديدة' + (brs.length === 1 ? ' — ' + brs[0] : '');
+  const body = (names.length === 1 ? list.slice(0, 4).join(' · ') + more : names.map(function (k) { return k + (kinds[k] > 1 ? ' (' + kinds[k] + ')' : ''); }).join('، ')) || 'افتح النظام للتفاصيل.';
+  return { title: title.slice(0, 110), body: body.slice(0, 500) };
+}
+async function pushFlush_() {
+  const q = _pushQ; _pushQ = [];
+  if (!q.length || !pushOn_()) return;
+  const msgs = [];
+  rows_('users').forEach(function (u) {
+    if (u.active !== 'نعم') return;
+    const pr = pushPrefs_(u.username), ids = Object.keys(pr.t);
+    if (!ids.length) return;
+    const ev = q.filter(function (d) { return pushFor_(u, d); });
+    if (!ev.length) return;
+    const m = pushText_(ev);
+    msgs.push({ to: ids.map(function (k) { return { t: pr.t[k].t, p: pr.t[k].p }; }), title: m.title, body: m.body, tag: 'tamm-' + Date.now().toString(36) + msgs.length });
+  });
+  for (let i = 0; i < msgs.length; i += 40) {
+    try {
+      const r = await TAMM.drive.call('push', { msgs: msgs.slice(i, i + 40) });
+      if (r.bad && r.bad.length) { pushDrop_(r.bad.map(pushTid_)); TAMM.flush(); }
+      TAMM._pushErr = r.errors && r.errors.length ? String(r.errors[0]).slice(0, 160) : '';
+    } catch (x) { TAMM._pushErr = String(x && x.message || x).slice(0, 160); }
+  }
+}
+
 /* ===== حفظ الإيصالات في Google Drive الخاص بالعميل ===== */
 function driveInfo(e) {
   auth_(e, ['admin']);
@@ -647,7 +787,7 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
         r = G[name].apply(null, args);
         if (r && typeof r.then === 'function') r = await r;
         if (name === 'importVendors' || name === 'saveVendor') { markLatin_(); TAMM.arKick(); if (r && r.vendors) r.vendors = vendorsOut_(); else if (name === 'saveVendor' && Array.isArray(r)) r = vendorsOut_(); }
-      } finally { TAMM.flush(); }
+      } finally { TAMM.flush(); if (_pushQ.length) pushFlush_().catch(function () {}); }
       if (name === 'getBootstrap' && r && r.needsSetup) confirmEmpty_();
       if (name === 'importVendors' && TAMM.backend.idle) await TAMM.backend.idle(25000);
       TAMM.seq.topUp(SEQ_KEYS, seqFloor_);

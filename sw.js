@@ -1,5 +1,5 @@
 /* تم للتحويلات — حفظ ملفات الواجهة على الجهاز: الشبكة أولاً، ثم النسخة المحفوظة عند انقطاع الاتصال */
-const CACHE = 'tamm-shell-v27';
+const CACHE = 'tamm-shell-v30';
 const CORE = ['./', 'index.html', 'engine.html', 'gas.js', 'code.js', 'app_engine.js', 'native.js', 'drive_bridge.gs', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
@@ -25,5 +25,29 @@ self.addEventListener('fetch', e => {
       if (hit) return hit;
       throw err;
     }
+  })());
+});
+
+/* إشعارات النظام والتطبيق مغلق (نسخة الآيفون والمتصفح) */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { data: { title: 'تم للتحويلات', body: e.data ? e.data.text() : '' } }; }
+  const m = Object.assign({}, d.notification || {}, d.data || {});
+  const title = String(m.title || 'تم للتحويلات').slice(0, 120);
+  e.waitUntil(self.registration.showNotification(title, {
+    body: String(m.body || '').slice(0, 600),
+    tag: String(m.tag || 'tamm'),
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    dir: 'rtl', lang: 'ar',
+    data: { url: './' }
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) { if ('focus' in c) { try { return await c.focus(); } catch (x) {} } }
+    if (self.clients.openWindow) return self.clients.openWindow('./');
   })());
 });

@@ -665,13 +665,39 @@
     bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99990;background:#00286C;color:#fff;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;font:500 13.5px/1.7 "IBM Plex Sans Arabic",Tahoma,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:calc(100vw - 24px)';
     bar.innerHTML = '<span>نزل تحديث جديد للنظام.</span><button type="button" id="upNow" style="border:0;border-radius:8px;padding:5px 14px;background:#fff;color:#00286C;font:inherit;font-weight:700;cursor:pointer">تطبيق الآن</button><button type="button" id="upLater" style="border:1px solid #ffffff80;border-radius:8px;padding:5px 12px;background:transparent;color:#fff;font:inherit;cursor:pointer">لاحقاً</button>';
     document.body.appendChild(bar);
-    bar.querySelector('#upNow').onclick = function () { location.reload(); };
+    bar.querySelector('#upNow').onclick = function () {
+      if (webNew && navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); }).catch(function () {}).then(function () { location.reload(); });
+      } else location.reload();
+    };
     bar.querySelector('#upLater').onclick = function () { bar.remove(); bar = null; };
   }
-  /* بعد الدخول: يتحقق كل جهاز بنفسه عند الفتح ثم كل 6 ساعات، وينزّل التحديث في الخلفية */
-  var last = 0, running = false;
+  /* بعد الدخول: يتحقق كل جهاز بنفسه عند الفتح ثم كل 10 دقائق، وينزّل التحديث في الخلفية */
+  var last = 0, running = false, webV = 0, webNew = 0;
+  function quiet() {
+    var m = document.querySelector('#modal');
+    var a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value;
+    return (!m || m.hidden) && !typing;
+  }
+  /* عند الرجوع للنظام من الخلفية وتحديث جاهز: يُطبَّق مباشرة إن لم يكن المستخدم في منتصف إدخال */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    if ((ready || webNew) && quiet()) { location.reload(); return; }
+    last = 0; setTimeout(auto, 1500); setTimeout(webCheck, 1500);
+  });
+  /* نسخة الآيفون والمتصفح: فحص رقم النسخة المنشورة */
+  function webCheck() {
+    if (isApp() || !/^https?:/.test(location.protocol) || webNew) return;
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      var v = j && Number(j.v) || 0;
+      if (!v) return;
+      if (!webV) { webV = v; return; }
+      if (v > webV) { webNew = v; banner(); }
+    }).catch(function () {});
+  }
+  webCheck(); setInterval(webCheck, 10 * 60 * 1000);
   function auto() {
-    if (!isApp() || running || !tok() || Date.now() - last < 6 * 3600 * 1000) return;
+    if (!isApp() || running || !tok() || Date.now() - last < 10 * 60 * 1000) return;
     running = true; last = Date.now();
     call('updateInfo', tok()).then(function (i) {
       if (!i.url) return;
@@ -764,4 +790,253 @@
     new MutationObserver(ask).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook); else hook();
+})();
+
+/* ===== الإشعارات خارج التطبيق ===== */
+(function () {
+  'use strict';
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function isApp() { return !!(window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function'); }
+  function nat() { return window.flutter_inappwebview.callHandler.apply(window.flutter_inappwebview, arguments); }
+  function tok() { try { return typeof S !== 'undefined' && S && S.token || ''; } catch (e) { return ''; } }
+  var UA = navigator.userAgent || '';
+  var IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
+  var WIN = isApp() && /Windows/i.test(UA);
+  var AND = isApp() && /Android/i.test(UA);
+  function lsG(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsS(k, v) { try { if (v == null || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function myTok() { try { return JSON.parse(lsG('tamm_push_tok') || '""') || ''; } catch (e) { return ''; } }
+  function setTok(t) { lsS('tamm_push_tok', t ? JSON.stringify(t) : ''); }
+  var BELL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+
+  function loadJs(urls) {
+    return new Promise(function (res, rej) {
+      var i = 0;
+      (function next() {
+        if (i >= urls.length) return rej(new Error('تعذّر تحميل مكتبة الإشعارات. تحقق من الإنترنت.'));
+        var s = document.createElement('script'); s.src = urls[i++];
+        s.onload = function () { res(); }; s.onerror = function () { s.remove(); next(); };
+        document.head.appendChild(s);
+      })();
+    });
+  }
+  function fb(n) { return ['vendor/firebase-' + n + '-compat.js', 'https://www.gstatic.com/firebasejs/10.14.1/firebase-' + n + '-compat.js']; }
+  async function webToken(info, perm) {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      throw new Error(IOS ? 'في الآيفون تعمل الإشعارات فقط بعد إضافة النظام إلى الشاشة الرئيسية (زر المشاركة في Safari ← إضافة إلى الشاشة الرئيسية) وفتحه من الأيقونة، مع iOS 16.4 أو أحدث.' : 'هذا المتصفح لا يدعم الإشعارات.');
+    }
+    if (!info.web || !info.web.vapid) throw new Error('مفتاح إشعارات الآيفون لم يُضبط بعد. يضبطه مدير النظام من الإعدادات ← بطاقة الإشعارات.');
+    var p = await perm;
+    if (p !== 'granted') throw new Error('لم تسمح بالإشعارات. فعّلها من إعدادات الجهاز ← الإشعارات ← تم للتحويلات، ثم أعد المحاولة.');
+    if (!window.firebase || !window.firebase.initializeApp) await loadJs(fb('app'));
+    if (!window.firebase.messaging) await loadJs(fb('messaging'));
+    var w = info.web, app = (window.firebase.apps || []).filter(function (a) { return a.name === 'tamm-push'; })[0] ||
+      window.firebase.initializeApp({ apiKey: w.apiKey, projectId: w.projectId, messagingSenderId: w.messagingSenderId, appId: w.appId }, 'tamm-push');
+    var reg = await navigator.serviceWorker.ready;
+    var t = await window.firebase.messaging(app).getToken({ vapidKey: w.vapid, serviceWorkerRegistration: reg });
+    if (!t) throw new Error('تعذّر تسجيل هذا الجهاز للإشعارات. أعد المحاولة.');
+    return t;
+  }
+  var AERR = {
+    NOCONFIG: 'إشعارات الأندرويد غير مجهّزة في هذه النسخة من التطبيق. ثبّت آخر نسخة من مدير النظام.',
+    OLDAPP: 'حدّث تطبيق الأندرويد (ثبّت آخر نسخة) لتفعيل الإشعارات.',
+    DENIED: 'لم تسمح بالإشعارات. فعّلها من إعدادات الجوال ← التطبيقات ← تم للتحويلات ← الإشعارات، ثم أعد المحاولة.',
+    BUSY: 'انتظر قليلاً ثم أعد المحاولة.'
+  };
+  async function deviceToken(info, perm) {
+    if (AND) {
+      var r = await nat('pushToken');
+      if (!r) throw new Error(AERR.OLDAPP);
+      if (!r.ok) throw new Error(AERR[r.error] || ('تعذّر تفعيل الإشعارات على هذا الجوال' + (r.msg ? ': ' + r.msg : '.')));
+      return { t: r.token, p: 'android' };
+    }
+    return { t: await webToken(info, perm), p: 'web' };
+  }
+
+  /* زر الجرس في الشريط العلوي */
+  function addBell() {
+    var pw = document.querySelector('#btnPw');
+    if (!pw) return setTimeout(addBell, 600);
+    if (document.querySelector('#btnBell')) return;
+    var b = document.createElement('button');
+    b.className = 'ibtn'; b.id = 'btnBell'; b.type = 'button'; b.title = 'الإشعارات'; b.setAttribute('aria-label', 'الإشعارات');
+    b.innerHTML = BELL + '<span class="lb">الإشعارات</span>';
+    b.hidden = !WIN;
+    pw.parentNode.insertBefore(b, pw);
+    b.addEventListener('click', open);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addBell); else addBell();
+
+  var cache = null;
+  function view(i) {
+    var on = WIN ? lsG('tamm_win_notif') === '1' : !!i.mine, body = '';
+    if (WIN) {
+      body = '<p class="sec-s">في الكمبيوتر يظهر الإشعار في زاوية الشاشة عند وصول تحديث، والنظام مفتوح أو مصغّر.</p>';
+    } else if (!i.on) {
+      body = '<div class="note info" style="font-size:13px">الإشعارات غير مفعّلة في النظام بعد.' + (i.admin ? ' فعّلها من الإعدادات ← بطاقة «الإشعارات».' : ' يفعّلها مدير النظام.') + '</div>';
+    } else {
+      body = '<p class="sec-s">تصلك الحوالات والطلبات والرسائل الخاصة بك حتى والتطبيق مغلق، مثل إشعارات واتساب.' + (IOS && !isApp() ? ' في الآيفون يجب فتح النظام من أيقونته على الشاشة الرئيسية.' : '') + '</p>';
+    }
+    var can = WIN || i.on;
+    return '<div class="sh-head"><div><h3>الإشعارات</h3><div class="m">' + (on ? 'مفعّلة على هذا الجهاز ✓' : 'غير مفعّلة على هذا الجهاز') + '</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body">' + body + '<div class="hint" id="pnMsg" style="margin:8px 0"></div><div class="acts">' +
+      (can ? '<button class="btn ' + (on ? 'ghost' : 'primary') + '" type="button" id="pnTog">' + (on ? 'إيقاف على هذا الجهاز' : 'تفعيل الإشعارات على هذا الجهاز') + '</button>' : '') +
+      (on ? '<button class="btn ghost" type="button" id="pnTest">إرسال إشعار تجربة</button>' : '') +
+      '<button class="btn ghost" data-close type="button">إغلاق</button></div></div>';
+  }
+  function msg(t, bad) { var m = document.querySelector('#pnMsg'); if (m) { m.className = bad ? 'err' : 'hint'; m.textContent = t; } }
+  function draw(i) {
+    cache = i;
+    openModal(view(i), true);
+    var tg = document.querySelector('#pnTog'), ts = document.querySelector('#pnTest');
+    if (tg) tg.onclick = function () { toggle(i, tg); };
+    if (ts) ts.onclick = function () { test(ts); };
+  }
+  function open() {
+    if (!tok()) return;
+    if (cache) draw(cache);
+    call('pushInfo', tok(), myTok()).then(draw, function (e) { toast(e.message, true); });
+  }
+  function toggle(i, btn) {
+    var on = WIN ? lsG('tamm_win_notif') === '1' : !!i.mine;
+    /* طلب الإذن يجب أن يبدأ مباشرة من ضغطة المستخدم (شرط الآيفون) */
+    var perm = !AND && !WIN && 'Notification' in window ? (Notification.permission === 'default' ? Notification.requestPermission() : Promise.resolve(Notification.permission)) : Promise.resolve('granted');
+    if (WIN) {
+      if (on) { lsS('tamm_win_notif', ''); winHook(); return draw(i); }
+      if (!('Notification' in window)) return msg('إشعارات الكمبيوتر غير مدعومة في هذا الجهاز.', true);
+      var pw = Notification.permission === 'granted' ? Promise.resolve('granted') : Notification.requestPermission();
+      return pw.then(function (p) {
+        if (p !== 'granted') return msg('لم يُسمح بالإشعارات على هذا الجهاز.', true);
+        lsS('tamm_win_notif', '1'); winHook();
+        try { new Notification('تم للتحويلات', { body: 'ستظهر إشعارات النظام هنا ✓', dir: 'rtl', lang: 'ar' }); } catch (e) {}
+        draw(i);
+      });
+    }
+    btn.disabled = true; msg(on ? 'جارٍ الإيقاف…' : 'جارٍ التفعيل…');
+    var job = on
+      ? call('pushReg', tok(), { token: myTok(), platform: AND ? 'android' : 'web', on: false })
+      : deviceToken(i, perm).then(function (d) { setTok(d.t); return call('pushReg', tok(), { token: d.t, platform: d.p, on: true }); });
+    job.then(function (r) { toast(on ? 'أُوقفت الإشعارات على هذا الجهاز' : 'فُعّلت الإشعارات على هذا الجهاز ✓'); draw(r); },
+      function (e) { btn.disabled = false; msg(e.message, true); });
+  }
+  function test(btn) {
+    if (WIN) { try { new Notification('تم للتحويلات', { body: 'تجربة إشعار ✓', dir: 'rtl', lang: 'ar' }); msg('أُرسل إشعار التجربة.'); } catch (e) { msg('تعذّر إظهار الإشعار.', true); } return; }
+    btn.disabled = true; msg('جارٍ الإرسال…');
+    call('pushTest', tok()).then(function () { btn.disabled = false; msg('أُرسل إشعار التجربة. إن لم يظهر خلال دقيقة، أغلق التطبيق وانتظر قليلاً.'); },
+      function (e) { btn.disabled = false; msg(e.message, true); });
+  }
+
+  /* يظهر زر الجرس في الجوال فقط بعد تفعيل الإشعارات في النظام */
+  var shownFor = '';
+  setInterval(function () {
+    var t = tok(), b = document.querySelector('#btnBell');
+    if (!t || !b || WIN || shownFor === t) return;
+    shownFor = t;
+    call('pushInfo', t, myTok()).then(function (i) { cache = i; b.hidden = !i.on; }).catch(function () { shownFor = ''; });
+  }, 3000);
+  /* بعد الدخول: تحديث رمز الجهاز إن تغيّر (بدون أي سؤال للمستخدم) */
+  var refreshed = '';
+  setInterval(function () {
+    var t = tok(), old = myTok();
+    if (!t || refreshed === t || WIN || !old) return;
+    refreshed = t;
+    if (!AND && !('Notification' in window && Notification.permission === 'granted')) return;
+    call('pushInfo', t, old).then(function (i) {
+      cache = i;
+      if (!i.on || !i.mine) return;
+      return deviceToken(i, Promise.resolve('granted')).then(function (d) {
+        if (d.t === old) return;
+        setTok(d.t);
+        return call('pushReg', t, { token: d.t, platform: d.p, on: true }).then(function () { return call('pushReg', t, { token: old, platform: d.p, on: false }); });
+      });
+    }).catch(function () {});
+  }, 4000);
+
+  /* الكمبيوتر: إشعار في زاوية الشاشة عند وصول تحديث والنافذة ليست في المقدمة */
+  var hooked = false;
+  function winText(list) {
+    var NT = { 'تسجيل حوالة': 'حوالة واردة', 'تسجيل التحويل': 'حوالة واردة', 'رفع الطلب': 'طلب تحويل جديد', 'رسالة من الفرع': 'رسالة جديدة', 'رسالة من المسؤول': 'رسالة جديدة', 'إرجاع للفرع': 'طلب مُعاد للتعديل' };
+    var k = list.map(function (d) { return NT[d.k] || d.k; }), same = k.every(function (x) { return x === k[0]; });
+    var b = list.map(function (d) { return d.b; }).filter(function (x, n, a) { return x && a.indexOf(x) === n; });
+    var items = list.map(function (d) { return String(d.x || '').replace(/\.00(?=\s*ر\.س)/g, '').replace(/\s*ر\.س/g, '').replace(/\s+—\s+/g, ' '); }).filter(Boolean);
+    return { title: (same ? (list.length > 1 && k[0] === 'حوالة واردة' ? list.length + ' حوالات واردة' : k[0]) : list.length + ' تحديثات جديدة') + (b.length === 1 ? ' — ' + b[0] : ''),
+      body: items.slice(0, 4).join(' · ') + (items.length > 4 ? ' · +' + (items.length - 4) + ' أخرى' : '') };
+  }
+  function winHook() {
+    if (!WIN || hooked || lsG('tamm_win_notif') !== '1') return;
+    if (typeof window.notifyNews !== 'function') return setTimeout(winHook, 1000);
+    hooked = true;
+    var orig = window.notifyNews;
+    window.notifyNews = function (list) {
+      orig.apply(this, arguments);
+      try {
+        if (lsG('tamm_win_notif') !== '1' || !('Notification' in window) || Notification.permission !== 'granted' || document.hasFocus() || !list || !list.length) return;
+        var m = winText(list), n = new Notification(m.title, { body: m.body, tag: 'tamm-' + Date.now(), dir: 'rtl', lang: 'ar', icon: 'icons/icon-192.png' });
+        n.onclick = function () { try { window.focus(); } catch (e) {} n.close(); };
+      } catch (e) {}
+    };
+    /* حتى والنافذة مصغّرة يستمر النظام بفحص التحديثات */
+    try { Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } }); } catch (e) {}
+  }
+  winHook();
+
+  /* بطاقة الإعداد لمدير النظام */
+  window.pushCard = function () { return '<div class="card" id="pnCard"><h3 class="sec-t" style="font-size:14px">الإشعارات خارج التطبيق</h3><div id="pnBody"><div class="hint">…</div></div></div>'; };
+  function card() {
+    var box = document.querySelector('#pnBody');
+    if (!box || !tok()) return;
+    call('pushInfo', tok(), myTok()).then(function (i) {
+      cache = i;
+      if (!i.admin) { var c = document.querySelector('#pnCard'); if (c) c.remove(); return; }
+      var html = '<p class="sec-s">تصل للمستخدمين إشعارات الحوالات والطلبات والرسائل حتى والتطبيق مغلق (أندرويد والآيفون). كل مستخدم يفعّلها أو يوقفها من زر الجرس 🔔 في الأعلى.</p>' +
+        '<div class="hint" style="margin-bottom:10px">' + (i.on ? '<b style="color:var(--ok)">مفعّلة</b>' : 'غير مفعّلة') + (i.bridge < 5 ? ' — كود الربط في Google يحتاج تحديثاً (انسخه من بطاقة Google Drive وانشره كإصدار جديد).' : '') + '</div>' +
+        (i.err ? '<div class="err" style="margin-bottom:10px">آخر خطأ في الإرسال: ' + h(i.err) + '</div>' : '') +
+        '<label class="lbl" for="pnSa">ملف مفتاح حساب الخدمة (Firebase ← إعدادات المشروع ← حسابات الخدمة ← إنشاء مفتاح خاص جديد)</label>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start"><textarea class="field mono" dir="ltr" id="pnSa" rows="3" style="flex:1;min-width:220px" placeholder="' + (i.on ? 'محفوظ — اتركه فارغاً للإبقاء عليه' : '{ "type": "service_account", … }') + '"></textarea>' +
+        '<label class="btn ghost" style="cursor:pointer">اختيار الملف<input type="file" id="pnFile" accept=".json,application/json" hidden></label></div>' +
+        '<label class="lbl" for="pnVap" style="margin-top:10px">مفتاح إشعارات الآيفون (Firebase ← Cloud Messaging ← Web Push certificates ← Key pair)</label>' +
+        '<input class="field mono" dir="ltr" id="pnVap" value="' + h(i.web && i.web.vapid || '') + '" placeholder="B…">' +
+        '<div class="acts" style="margin-top:12px"><button class="btn primary" type="button" id="pnSave">' + (i.on ? 'حفظ' : 'حفظ وتفعيل') + '</button>' +
+        (i.on ? '<button class="btn ghost" type="button" id="pnOff">إيقاف الإشعارات للجميع</button>' : '') + '</div>' +
+        '<div class="hint" id="pnCMsg" style="margin-top:8px"></div>' +
+        '<div class="hint" style="margin-top:8px">لإشعارات الأندرويد: ضع ملف google-services.json في مجلد هذه النسخة على الكمبيوتر، ثم شغّل «تحديث تم» وثبّت ملف APK الجديد مرة واحدة.</div>';
+      box.innerHTML = html;
+      var f = box.querySelector('#pnFile');
+      f.onchange = function () { var x = f.files && f.files[0]; if (!x) return; var r = new FileReader(); r.onload = function () { box.querySelector('#pnSa').value = String(r.result || ''); }; r.readAsText(x); };
+      var cm = function (t, bad) { var m = box.querySelector('#pnCMsg'); m.className = bad ? 'err' : 'hint'; m.textContent = t; };
+      box.querySelector('#pnSave').onclick = function () {
+        var b = this; b.disabled = true; cm('جارٍ الحفظ والاختبار…');
+        call('pushSetup', tok(), { sa: box.querySelector('#pnSa').value, vapid: box.querySelector('#pnVap').value }).then(function () { b.disabled = false; toast('فُعّلت الإشعارات ✓ — فعّلها كل مستخدم من زر الجرس'); card(); }, function (e) { b.disabled = false; cm(e.message, true); });
+      };
+      var off = box.querySelector('#pnOff');
+      if (off) off.onclick = function () { off.disabled = true; call('pushSetup', tok(), { off: true }).then(function () { toast('أُوقفت الإشعارات'); card(); }, function (e) { off.disabled = false; cm(e.message, true); }); };
+    }, function () {});
+  }
+  var seen = null;
+  new MutationObserver(function () { var c = document.querySelector('#pnBody'); if (!c || c === seen) return; seen = c; card(); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+})();
+
+/* الجوال: لا يُخفى زر «رفع الكشف» والشريط السفلي إلا ولوحة المفاتيح ظاهرة فعلاً
+   (كان يبقى مخفياً إذا أُغلقت لوحة المفاتيح والخانة ما زالت محددة) */
+(function () {
+  'use strict';
+  var base = {};
+  function vh() { return window.visualViewport ? window.visualViewport.height : window.innerHeight; }
+  function key() { return window.innerWidth > window.innerHeight ? 'l' : 'p'; }
+  function open() {
+    var k = key(), h = vh();
+    base[k] = Math.max(base[k] || 0, h, window.innerHeight);
+    return base[k] - h > 140;
+  }
+  function typing() { var a = document.activeElement; return !!(a && a.matches && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select')); }
+  var miss = 0;
+  function check() {
+    var b = document.body; if (!b) return;
+    if (open()) { miss = 0; if (typing()) b.classList.add('kb'); return; }
+    if (b.classList.contains("kb") && ++miss >= 3) { b.classList.remove('kb'); miss = 0; }
+  }
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { setTimeout(check, 120); });
+  window.addEventListener('resize', function () { setTimeout(check, 120); });
+  setInterval(function () { if (document.body && document.body.classList.contains('kb')) check(); }, 500);
 })();

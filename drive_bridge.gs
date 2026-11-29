@@ -17,7 +17,7 @@ const FOLDER_NAME = 'تم للتحويلات - الإيصالات';
 const MARK = 'tamm-receipt';
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 const MAX_BYTES = 10 * 1024 * 1024;
-const VERSION = 4;
+const VERSION = 5;
 const AI_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const ARCHIVE_FOLDER = 'الأرشيف';
 const OCR_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -70,11 +70,15 @@ function handle_(q) {
 
   if (!same_(P.getProperty('KEY') || '', k)) throw new Error('KEY');
 
-  if (q.a === 'ping') return { folder: root_().getUrl(), v: VERSION, ai: { model: P.getProperty('AI_MODEL') || '', key: !!P.getProperty('AI_KEY') } };
+  if (q.a === 'ping') return { folder: root_().getUrl(), v: VERSION, ai: { model: P.getProperty('AI_MODEL') || '', key: !!P.getProperty('AI_KEY') }, push: !!P.getProperty('PUSH_SA') };
 
   if (q.a === 'aiset') return aiSet_(P, q);
 
   if (q.a === 'ai') return aiCall_(P, q);
+
+  if (q.a === 'pushset') return pushSet_(P, q);
+
+  if (q.a === 'push') return pushSend_(P, q);
 
   if (q.a === 'ocr') return { texts: ocr_(q.items, q.lang) };
 
@@ -258,4 +262,75 @@ function month_(name) {
 
 function resetLink() {
   PropertiesService.getScriptProperties().deleteProperty('KEY');
+}
+
+
+/* ---------- إشعارات الجوال (Firebase Cloud Messaging) ----------
+   مفتاح حساب الخدمة يُحفظ هنا فقط، ولا يُرسل لأي جهاز. */
+function pushSet_(P, q) {
+  if (q.off) { P.deleteProperty('PUSH_SA'); CacheService.getScriptCache().remove('PUSH_TOK'); return { push: false }; }
+  let sa;
+  try { sa = JSON.parse(String(q.sa || '')); } catch (x) { throw new Error('PUSH_SA'); }
+  if (!sa || sa.type !== 'service_account' || !sa.client_email || !/BEGIN PRIVATE KEY/.test(String(sa.private_key || '')) || !sa.project_id) throw new Error('PUSH_SA');
+  if (q.project && String(q.project) !== String(sa.project_id)) throw new Error('PUSH_PROJECT');
+  const keep = { project_id: sa.project_id, client_email: sa.client_email, private_key: sa.private_key, token_uri: sa.token_uri || 'https://oauth2.googleapis.com/token' };
+  CacheService.getScriptCache().remove('PUSH_TOK');
+  pushToken_(keep, true);
+  P.setProperty('PUSH_SA', JSON.stringify(keep));
+  return { push: true, project: sa.project_id };
+}
+
+function pushToken_(sa, fresh) {
+  const C = CacheService.getScriptCache();
+  if (!fresh) { const t = C.get('PUSH_TOK'); if (t) return t; }
+  const b64 = function (o) { return Utilities.base64EncodeWebSafe(typeof o === 'string' ? o : JSON.stringify(o)).replace(/=+$/, ''); };
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64({ alg: 'RS256', typ: 'JWT' });
+  const body = b64({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: sa.token_uri, iat: now, exp: now + 3600 });
+  const sig = Utilities.base64EncodeWebSafe(Utilities.computeRsaSha256Signature(head + '.' + body, sa.private_key)).replace(/=+$/, '');
+  const r = UrlFetchApp.fetch(sa.token_uri, { method: 'post', muteHttpExceptions: true, payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: head + '.' + body + '.' + sig } });
+  let j = {}; try { j = JSON.parse(r.getContentText()); } catch (x) {}
+  if (r.getResponseCode() !== 200 || !j.access_token) throw new Error('PUSH_AUTH ' + r.getResponseCode() + ' ' + String(j.error_description || j.error || '').slice(0, 80));
+  C.put('PUSH_TOK', j.access_token, 3000);
+  return j.access_token;
+}
+
+function pushSend_(P, q) {
+  const raw = P.getProperty('PUSH_SA');
+  if (!raw) throw new Error('PUSH_OFF');
+  const sa = JSON.parse(raw);
+  const msgs = Array.isArray(q.msgs) ? q.msgs.slice(0, 60) : [];
+  const url = 'https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(sa.project_id) + '/messages:send';
+  const reqs = [], toks = [];
+  msgs.forEach(function (m) {
+    const title = String(m.title || '').slice(0, 120), body = String(m.body || '').slice(0, 600), tag = String(m.tag || 'tamm').slice(0, 60);
+    (Array.isArray(m.to) ? m.to.slice(0, 20) : []).forEach(function (d) {
+      const t = String(d && d.t || '');
+      if (!t || t.length > 4096) return;
+      const msg = d.p === 'web'
+        ? { token: t, data: { title: title, body: body, tag: tag }, webpush: { headers: { Urgency: 'high', TTL: '86400' } } }
+        : { token: t, notification: { title: title, body: body }, android: { priority: 'HIGH', notification: { sound: 'default', tag: tag, default_vibrate_timings: true } } };
+      toks.push(t);
+      reqs.push({ url: url, method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ message: msg }) });
+    });
+  });
+  if (!reqs.length) return { sent: 0, bad: [] };
+  let access = pushToken_(sa, false);
+  reqs.forEach(function (r) { r.headers = { Authorization: 'Bearer ' + access }; });
+  let res = UrlFetchApp.fetchAll(reqs);
+  if (res.some(function (r) { return r.getResponseCode() === 401; })) {
+    access = pushToken_(sa, true);
+    reqs.forEach(function (r) { r.headers = { Authorization: 'Bearer ' + access }; });
+    res = UrlFetchApp.fetchAll(reqs);
+  }
+  const bad = [], errs = [];
+  let sent = 0;
+  res.forEach(function (r, i) {
+    const c = r.getResponseCode();
+    if (c === 200) { sent++; return; }
+    const txt = r.getContentText();
+    if (c === 404 || /UNREGISTERED|registration-token-not-registered|INVALID_ARGUMENT/.test(txt)) bad.push(toks[i]);
+    else errs.push(c + ' ' + txt.slice(0, 120));
+  });
+  return { sent: sent, bad: bad, errors: errs.slice(0, 3) };
 }
