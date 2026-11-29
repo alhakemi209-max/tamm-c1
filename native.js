@@ -654,7 +654,7 @@
   };
   function errText(r) { return ERR[r && r.error] || ERR.FAIL; }
   function check(url) { return nat('updateCheck', url).then(function (r) { if (!r || !r.ok) throw new Error(errText(r)); return r; }); }
-  function apply(url) { return nat('updateApply', url).then(function (r) { if (!r || !r.ok) throw new Error(errText(r)); return r; }); }
+  function apply(url) { return nat('updateApply', url).then(function (r) { if (!r || !r.ok) throw new Error(errText(r && r.error === 'NONE' ? { error: 'BAD' } : r)); return r; }); }
 
   var ready = 0, bar = null;
   function banner() {
