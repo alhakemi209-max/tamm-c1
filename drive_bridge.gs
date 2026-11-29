@@ -9,6 +9,7 @@
  * تُحفظ الإيصالات في مجلد «تم للتحويلات - الإيصالات» مرتبة حسب الشهر.
  * قراءة نص الإيصالات المصوّرة وترجمة أسماء الموردين تتمّان من هذا الحساب أيضاً.
  * نسخ الأرشيف الدورية تُحفظ في المجلد الفرعي «الأرشيف».
+ * المساعد الذكي يتصل بمزوّد الذكاء الاصطناعي من هنا، ومفتاحه محفوظ في خصائص هذا السكربت فقط.
  * عند تحديث هذا الكود: Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy (يبقى الرابط نفسه).
  * لربط السكربت بنسخة أخرى من التطبيق شغّل الدالة resetLink من المحرر.
  */
@@ -16,7 +17,8 @@ const FOLDER_NAME = 'تم للتحويلات - الإيصالات';
 const MARK = 'tamm-receipt';
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 const MAX_BYTES = 10 * 1024 * 1024;
-const VERSION = 3;
+const VERSION = 4;
+const AI_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const ARCHIVE_FOLDER = 'الأرشيف';
 const OCR_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 const OCR_MAX = 2 * 1024 * 1024;
@@ -68,7 +70,11 @@ function handle_(q) {
 
   if (!same_(P.getProperty('KEY') || '', k)) throw new Error('KEY');
 
-  if (q.a === 'ping') return { folder: root_().getUrl(), v: VERSION };
+  if (q.a === 'ping') return { folder: root_().getUrl(), v: VERSION, ai: { model: P.getProperty('AI_MODEL') || '', key: !!P.getProperty('AI_KEY') } };
+
+  if (q.a === 'aiset') return aiSet_(P, q);
+
+  if (q.a === 'ai') return aiCall_(P, q);
 
   if (q.a === 'ocr') return { texts: ocr_(q.items, q.lang) };
 
@@ -181,6 +187,44 @@ function authorize() {
   UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
   LanguageApp.translate('test', 'en', 'ar');
   return 'ok';
+}
+
+/* إعداد المساعد الذكي: المفتاح يُحفظ هنا ولا يُعاد إلى التطبيق أبداً */
+function aiSet_(P, q) {
+  const url = String(q.url || P.getProperty('AI_URL') || AI_URL).trim();
+  if (!/^https:\/\/[^\s"'<>]+$/.test(url) || url.length > 300) throw new Error('AI_URL');
+  const model = String(q.model || '').trim();
+  if (!/^[\w.\-\/:]{3,120}$/.test(model)) throw new Error('AI_MODEL');
+  const key = String(q.key || '').trim();
+  if (key && (key.length < 10 || key.length > 400 || /\s/.test(key))) throw new Error('AI_KEY');
+  P.setProperty('AI_URL', url);
+  P.setProperty('AI_MODEL', model);
+  if (key) P.setProperty('AI_KEY', key);
+  return { model: model, url: url, key: !!P.getProperty('AI_KEY') };
+}
+
+/* سؤال واحد لنموذج الذكاء الاصطناعي بصيغة Chat Completions القياسية */
+function aiCall_(P, q) {
+  const key = P.getProperty('AI_KEY'), model = P.getProperty('AI_MODEL'), url = P.getProperty('AI_URL') || AI_URL;
+  if (!key || !model) throw new Error('AI_SETUP');
+  const msgs = (Array.isArray(q.messages) ? q.messages : []).slice(-30).map(function (m) {
+    return { role: m && (m.role === 'assistant' || m.role === 'system') ? m.role : 'user', content: String((m && m.content) || '').slice(0, 40000) };
+  });
+  if (!msgs.length) throw new Error('AI_EMPTY');
+  const r = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + key, 'X-Title': 'Tamm' },
+    payload: JSON.stringify({ model: model, messages: msgs, temperature: 0.2, max_tokens: Math.max(16, Math.min(2000, Number(q.max) || 1200)) })
+  });
+  const code = r.getResponseCode();
+  let j = null;
+  try { j = JSON.parse(r.getContentText()); } catch (x) { j = null; }
+  if (code === 401 || code === 403) throw new Error('AI_AUTH');
+  if (code === 402) throw new Error('AI_CREDIT');
+  if (code === 429) throw new Error('AI_BUSY');
+  const c = j && j.choices && j.choices[0] && j.choices[0].message;
+  if (code >= 300 || !c) throw new Error('AI_FAIL ' + code + ' ' + String((j && j.error && j.error.message) || '').replace(/[\r\n]+/g, ' ').slice(0, 120));
+  return { text: typeof c.content === 'string' ? c.content : '', model: model };
 }
 
 function root_() {

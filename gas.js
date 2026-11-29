@@ -311,7 +311,15 @@
     SIZE: 'حجم الملف أكبر من المسموح.',
     ACTION: 'كود الربط في Google قديم ولا يدعم هذه الخاصية (Drive API). انسخ كود الربط من الإعدادات والصقه في السكربت ثم انشر إصداراً جديداً.',
     OCR_AUTH: 'القراءة الذكية تحتاج تفويض السكربت (Drive API): شغّل الدالة authorize من محرر السكربت ووافق على الصلاحيات، ثم انشر إصداراً جديداً.',
-    OCR_BUSY: 'تجاوزت حد القراءة حالياً — حاول بعد دقيقة.'
+    OCR_BUSY: 'تجاوزت حد القراءة حالياً — حاول بعد دقيقة.',
+    AI_SETUP: 'المساعد الذكي غير مُعدّ في سكربت Google. أدخل النموذج والمفتاح من الإعدادات.',
+    AI_AUTH: 'مفتاح خدمة الذكاء الاصطناعي غير صحيح أو أُلغي. أدخل مفتاحاً جديداً من الإعدادات.',
+    AI_CREDIT: 'رصيد حساب خدمة الذكاء الاصطناعي انتهى. أضف رصيداً في حساب المزوّد.',
+    AI_BUSY: 'خدمة الذكاء الاصطناعي مشغولة حالياً — حاول بعد دقيقة.',
+    AI_URL: 'رابط خدمة الذكاء الاصطناعي غير صحيح.',
+    AI_MODEL: 'اسم النموذج غير صحيح.',
+    AI_KEY: 'مفتاح الخدمة غير صحيح الشكل.',
+    AI_EMPTY: 'لا يوجد سؤال.'
   };
   TAMM.drive = {
     on: function () { return !!(TAMM.props.DRIVE_URL && TAMM.props.DRIVE_KEY); },
@@ -322,7 +330,7 @@
       if (!url || !key) return Promise.reject(new Error('لم يتم ربط Google Drive بعد.'));
       var body = JSON.stringify(Object.assign({ a: action, k: key }, payload || {}));
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' || action === 'ocr' || action === 'arch' ? 120000 : 40000);
+      var t = setTimeout(function () { ctl && ctl.abort(); }, action === 'put' || action === 'get' || action === 'ocr' || action === 'arch' || action === 'ai' ? 120000 : 40000);
       return G.fetch(url, { method: 'POST', body: body, redirect: 'follow', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
         .then(function (r) { return r.text(); }, function () { throw new Error('تعذّر الاتصال بـ Google Drive. تحقق من الإنترنت ومن رابط السكربت.'); })
         .then(function (txt) {

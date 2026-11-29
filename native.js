@@ -403,3 +403,328 @@
     call('driveKeep', S.token, ev.target.checked).then(function () { toast('تم الحفظ'); }, function (e) { toast(e.message, true); });
   });
 })();
+
+/* ===== المساعد الذكي ===== */
+(function () {
+  'use strict';
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmt(s) { return h(s).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/^#{1,4}\s*/gm, '').replace(/\n/g, '<br>'); }
+  var st = { info: null, tok: '', msgs: [], busy: false, open: false, speak: false, rec: null };
+  function lsG(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsS(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  /* الوضع الليلي/النهاري: يُفعَّل بتغيير شرط قواعد الوضع الداكن الموجودة في التصميم */
+  function applyTheme(mode) {
+    mode = mode === 'dark' || mode === 'light' ? mode : 'auto';
+    var want = mode === 'dark' ? 'all' : mode === 'light' ? 'not all' : '(prefers-color-scheme: dark)';
+    [].slice.call(document.styleSheets).forEach(function (sh) {
+      var rules; try { rules = sh.cssRules; } catch (e) { return; }
+      [].slice.call(rules || []).forEach(function (r) {
+        if (!r.media) return;
+        if (r._dk === undefined) r._dk = /prefers-color-scheme\s*:\s*dark/.test(r.media.mediaText);
+        if (r._dk) { try { r.media.mediaText = want; } catch (e) {} }
+      });
+    });
+    document.documentElement.setAttribute('data-theme', mode === 'auto' ? '' : mode);
+    if (mode === 'auto') document.documentElement.removeAttribute('data-theme');
+    var m = document.querySelector('meta[name=color-scheme]'); if (m) m.content = mode === 'auto' ? 'light dark' : mode;
+    lsS('tamm_theme', mode === 'auto' ? '' : mode);
+    return mode;
+  }
+  window.tammTheme = applyTheme;
+  if (lsG('tamm_theme')) { try { applyTheme(lsG('tamm_theme')); } catch (e) {} }
+  st.speak = lsG('tamm_ai_speak') === '1';
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, TTS = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+  function say(t) {
+    if (!st.speak || !TTS) return;
+    try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).replace(/[*#_`]/g, '').slice(0, 600)); u.lang = 'ar-SA'; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function doAction(a, i) {
+    if (!a) return;
+    try {
+      if (a.type === 'theme') applyTheme(a.mode);
+      else if (a.type === 'nav') {
+        if (navItems().some(function (r) { return r[0] === a.view; })) { go(a.view); if (window.innerWidth <= 720 && box) { box.hidden = true; st.open = false; fab.hidden = false; } }
+        else st.msgs[i].t += '\n(شاشة «' + a.label + '» غير متاحة لصلاحيتك.)';
+      }
+      else if (a.type === 'addVendor') { if (typeof vendorQuick === 'function') vendorQuick(); }
+    } catch (e) {}
+  }
+  var css = document.createElement('style');
+  css.textContent =
+    '.ai-fab{position:fixed;left:16px;z-index:45;display:flex;align-items:center;gap:7px;background:var(--surface);color:var(--accent);border:1px solid var(--line-2);border-radius:999px;padding:9px 15px;font:inherit;font-size:13.5px;font-weight:700;box-shadow:0 6px 20px #00000026;cursor:pointer}' +
+    '.ai-box{position:fixed;left:16px;bottom:16px;z-index:60;width:min(430px,calc(100vw - 32px));height:min(640px,calc(100vh - 32px));background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 50px #0000003d;display:flex;flex-direction:column;overflow:hidden}' +
+    '.ai-h{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--accent);color:var(--accent-ink)}.ai-h b{flex:1;font-size:15px}.ai-h small{opacity:.75;font-size:11px;display:block;font-weight:400}' +
+    '.ai-h button{background:transparent;border:0;color:inherit;font:inherit;font-size:13px;cursor:pointer;padding:4px 6px;border-radius:6px}.ai-h button:hover{background:#ffffff22}' +
+    '.ai-b{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}' +
+    '.ai-m{max-width:88%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.75;white-space:normal;word-wrap:break-word}' +
+    '.ai-m.u{align-self:flex-start;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:4px}' +
+    '.ai-m.a{align-self:flex-end;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}' +
+    '.ai-m.e{align-self:flex-end;background:var(--bad-soft);color:var(--bad);border:1px solid var(--bad-soft)}' +
+    '.ai-m .cp{display:block;margin-top:6px;background:transparent;border:0;color:var(--ink-3);font:inherit;font-size:12px;cursor:pointer;padding:0}' +
+    '.ai-chips{display:flex;flex-wrap:wrap;gap:6px}.ai-chips button{background:var(--surface);border:1px solid var(--line-2);border-radius:999px;padding:6px 11px;font:inherit;font-size:12.5px;color:var(--ink-2);cursor:pointer}' +
+    '.ai-f{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);background:var(--surface)}' +
+    '.ai-f textarea{flex:1;resize:none;height:42px;max-height:120px;border:1px solid var(--line-2);border-radius:10px;padding:10px;font:inherit;font-size:14px;outline:none}' +
+    '.ai-f button{background:var(--accent);color:var(--accent-ink);border:0;border-radius:10px;padding:0 16px;font:inherit;font-weight:700;cursor:pointer}.ai-f button:disabled{opacity:.5}' +
+    '.ai-dots{align-self:flex-end;color:var(--ink-3);font-size:13px}' +
+    '.ai-act{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line-2);font-size:12.5px;color:var(--ink-2)}.ai-act .btn{margin-top:8px}' +
+    '.ai-f .ic{flex:0 0 40px;width:40px;height:42px;background:transparent;color:var(--ink-2);border:1px solid var(--line-2);padding:0;font-size:17px;font-weight:400;line-height:1}.ai-f textarea{min-width:0}.ai-f [data-send]{flex:0 0 auto;height:42px}.ai-f .ic.on{background:var(--bad);color:#fff;border-color:var(--bad)}' +
+    '@media(max-width:720px){.ai-box{left:0;bottom:0;width:100vw;height:100%;border-radius:0}.ai-fab .lbl{display:none}.ai-fab{padding:11px}}';
+  document.head.appendChild(css);
+  var fab = document.createElement('button');
+  fab.className = 'ai-fab'; fab.type = 'button'; fab.hidden = true; fab.setAttribute('aria-label', 'المساعد');
+  fab.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span class="lbl">المساعد</span>';
+  document.body.appendChild(fab);
+  var box = null;
+  var CHIPS = ['ملخص تحويلات هذا الشهر حسب الفرع', 'رتّب لي الطلبات المهمة أولاً', 'لماذا لم يُربط آخر إيصال بمورده؟', 'فعّل الوضع الليلي', 'انقلني إلى شاشة الحوالات'];
+  function place() {
+    var c = document.querySelector('#chatFab'), up = c && !c.hidden && c.offsetParent !== null;
+    fab.style.bottom = up ? 'calc(max(18px,env(safe-area-inset-bottom,0px)) + 58px)' : 'max(18px,env(safe-area-inset-bottom,0px))';
+  }
+  function draw() {
+    if (!box) return;
+    var b = box.querySelector('.ai-b'), out = '';
+    if (!st.msgs.length) out = '<div class="ai-m a">مرحباً، أنا «تم». اسألني عن التحويلات والحوالات والموردين، أو اطلب: الانتقال لشاشة، الوضع الليلي، تذكير المسؤول، سبب عدم ربط إيصال، أو إضافة مورد من صورة الآيبان (📎).</div><div class="ai-chips">' + CHIPS.map(function (c) { return '<button type="button" data-q="' + h(c) + '">' + h(c) + '</button>'; }).join('') + '</div>';
+    st.msgs.forEach(function (m, i) {
+      out += m.r === 'u' ? '<div class="ai-m u">' + h(m.t).replace(/\n/g, '<br>') + '</div>'
+        : '<div class="ai-m ' + (m.err ? 'e' : 'a') + '">' + fmt(m.t) + (m.act && m.act.type === 'remind' ? '<div class="ai-act">' + m.act.items.map(function (x) { return h(x.id + ' · ' + x.vendor); }).join('<br>') + (m.done ? '<div class="hint">' + h(m.done) + '</div>' : '<button type="button" class="btn primary sm" data-rm="' + i + '">إرسال التذكير لمسؤول التحويلات (' + m.act.items.length + ')</button>') + '</div>' : '') + (m.err ? '' : '<button type="button" class="cp" data-cp="' + i + '">نسخ</button>') + '</div>';
+    });
+    if (st.busy) out += '<div class="ai-dots">يبحث في البيانات…</div>';
+    b.innerHTML = out; b.scrollTop = b.scrollHeight;
+    box.querySelector('.ai-f button').disabled = st.busy;
+  }
+  function openBox() {
+    if (!box) {
+      box = document.createElement('aside');
+      box.className = 'ai-box'; box.setAttribute('dir', 'rtl');
+      box.innerHTML = '<div class="ai-h"><b>تم · المساعد<small>' + h(st.info && st.info.model || '') + '</small></b>' + (TTS ? '<button type="button" data-spk title="قراءة الرد بصوت"></button>' : '') + '<button type="button" data-new>محادثة جديدة</button><button type="button" data-x aria-label="إغلاق">×</button></div><div class="ai-b"></div>' +
+        '<form class="ai-f"><button type="button" class="ic" data-att title="إضافة مورد من صورة شهادة الآيبان" aria-label="إرفاق صورة آيبان">📎</button>' + (SR ? '<button type="button" class="ic" data-mic title="تحدّث" aria-label="إملاء صوتي">🎤</button>' : '') + '<textarea placeholder="اكتب أو تحدّث: يا تم…" maxlength="1500"></textarea><button type="submit" data-send>إرسال</button><input type="file" accept="image/*" hidden></form>';
+      document.body.appendChild(box);
+      var ta = box.querySelector('textarea');
+      box.querySelector('[data-x]').onclick = function () { box.hidden = true; st.open = false; fab.hidden = false; };
+      box.querySelector('[data-new]').onclick = function () { if (!st.busy) { st.msgs = []; draw(); ta.focus(); } };
+      var spk = box.querySelector('[data-spk]');
+      if (spk) { var sd = function () { spk.textContent = st.speak ? '🔊' : '🔇'; }; sd(); spk.onclick = function () { st.speak = !st.speak; lsS('tamm_ai_speak', st.speak ? '1' : ''); sd(); if (!st.speak) { try { speechSynthesis.cancel(); } catch (e) {} } }; }
+      var mic = box.querySelector('[data-mic]');
+      if (mic) mic.onclick = function () {
+        if (st.rec) { try { st.rec.stop(); } catch (e) {} return; }
+        var r; try { r = new SR(); } catch (e) { return; }
+        r.lang = 'ar-SA'; r.interimResults = true; r.continuous = false;
+        var base = ta.value ? ta.value + ' ' : '', fin = '';
+        r.onresult = function (ev) { var t = ''; for (var k = 0; k < ev.results.length; k++) t += ev.results[k][0].transcript; fin = t; ta.value = base + t; };
+        r.onerror = function (ev) { st.rec = null; mic.classList.remove('on'); var c = ev && ev.error || ''; if (c !== 'no-speech' && c !== 'aborted') { st.msgs.push({ r: 'a', err: true, t: c === 'not-allowed' || c === 'service-not-allowed' ? 'لم يُسمح باستخدام الميكروفون على هذا الجهاز. اكتب سؤالك، أو استخدم زر الميكروفون في لوحة مفاتيح الجوال.' : 'الإملاء الصوتي غير متاح على هذا الجهاز. اكتب سؤالك، أو استخدم زر الميكروفون في لوحة مفاتيح الجوال.' }); draw(); } };
+        r.onend = function () { st.rec = null; mic.classList.remove('on'); if (fin.trim()) ask(ta.value); };
+        try { r.start(); st.rec = r; mic.classList.add('on'); } catch (e) { st.rec = null; }
+      };
+      var fileIn = box.querySelector('input[type=file]');
+      box.querySelector('[data-att]').onclick = function () { if (!st.busy) fileIn.click(); };
+      fileIn.onchange = function () { var f = fileIn.files && fileIn.files[0]; fileIn.value = ''; if (f) fromImage(f); };
+      box.querySelector('form').onsubmit = function (ev) { ev.preventDefault(); ask(ta.value); };
+      ta.onkeydown = function (ev) { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ask(ta.value); } };
+      ta.oninput = function () { ta.style.height = '42px'; ta.style.height = Math.min(120, ta.scrollHeight + 2) + 'px'; };
+      box.querySelector('.ai-b').addEventListener('click', function (ev) {
+        var q = ev.target.closest('[data-q]'), c = ev.target.closest('[data-cp]');
+        if (q) ask(q.getAttribute('data-q'));
+        var rm = ev.target.closest('[data-rm]');
+        if (rm && !rm.disabled) {
+          var m = st.msgs[Number(rm.getAttribute('data-rm'))]; rm.disabled = true; rm.textContent = 'جارٍ الإرسال…';
+          var okN = 0, bad = [];
+          m.act.items.reduce(function (p, x) { return p.then(function () { return call('remindTransfer', S.token, x.id).then(function () { okN++; }, function (e) { bad.push(x.id + ': ' + e.message); }); }); }, Promise.resolve())
+            .then(function () { m.done = 'أُرسل التذكير لـ ' + okN + ' طلب' + (bad.length ? ' — تعذّر: ' + bad.join('؛ ') : '') + '.'; draw(); });
+        }
+        if (c) { var t = st.msgs[Number(c.getAttribute('data-cp'))].t; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { c.textContent = 'تم النسخ'; }, function () { c.textContent = 'تعذّر النسخ'; }); }
+      });
+    }
+    box.hidden = false; st.open = true; fab.hidden = true; draw();
+    if (window.innerWidth > 720) box.querySelector('textarea').focus();
+  }
+  function ask(q) {
+    q = String(q || '').trim();
+    if (!q || st.busy) return;
+    var hist = st.msgs.filter(function (m) { return !m.err; }).slice(-8).map(function (m) { return { r: m.r, t: m.t }; });
+    st.msgs.push({ r: 'u', t: q }); st.busy = true;
+    var ta = box.querySelector('textarea'); ta.value = ''; ta.style.height = '42px';
+    draw();
+    call('aiAsk', S.token, q, hist).then(function (r) { st.busy = false; st.msgs.push({ r: 'a', t: r.answer, act: r.action || null }); doAction(r.action, st.msgs.length - 1); draw(); say(r.answer); },
+      function (e) { st.busy = false; st.msgs.push({ r: 'a', t: e.message || String(e), err: true }); draw(); });
+  }
+  /* إضافة مورد من صورة شهادة الآيبان: تُقرأ الصورة ثم يُفتح نموذج المورد معبّأً ليراجعه المستخدم ويحفظ */
+  function fromImage(file) {
+    st.msgs.push({ r: 'u', t: 'صورة: ' + file.name }); st.busy = true; draw();
+    var fail = function (e) { st.busy = false; st.msgs.push({ r: 'a', err: true, t: e && e.message || String(e) }); draw(); };
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onerror = function () { URL.revokeObjectURL(url); fail(new Error('تعذّر فتح الصورة.')); };
+    img.onload = function () {
+      var k = Math.min(1, 2000 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      var data = cv.toDataURL('image/jpeg', 0.85).split(',')[1];
+      call('ocrBatch', S.token, [{ mime: 'image/jpeg', data: data }], 'ar').then(function (t) { return call('aiVendorFromText', S.token, t[0] || ''); }).then(function (v) {
+        st.busy = false;
+        if (!v.iban) { st.msgs.push({ r: 'a', t: 'لم أجد آيبان صحيحاً في الصورة. تأكد أن الصورة واضحة وفيها رقم الآيبان كاملاً.' }); draw(); return; }
+        st.msgs.push({ r: 'a', t: 'قرأت من الصورة:\nالاسم: ' + (v.name || '—') + '\nالآيبان: ' + v.iban + '\nفتحت نموذج المورد معبّأً. راجع البيانات ثم احفظ.' }); draw();
+        if (typeof vendorForm === 'function') vendorForm(null, function () {}, v.name || '', v.iban);
+      }, fail);
+    };
+    img.src = url;
+  }
+  fab.onclick = openBox;
+  function sync() {
+    var tok = '', inApp = false;
+    try { tok = typeof S !== 'undefined' && S && S.token || ''; inApp = !!tok && !!document.querySelector('#app') && !document.querySelector('#app').hidden; } catch (e) {}
+    if (!inApp) { fab.hidden = true; if (box) { box.hidden = true; st.open = false; } if (!tok) { st.info = null; st.tok = ''; st.msgs = []; } return; }
+    if (st.tok !== tok) {
+      st.tok = tok; st.info = null;
+      call('aiInfo', tok).then(function (i) { st.info = i; sync(); }, function () {});
+      return;
+    }
+    place();
+    fab.hidden = !(st.info && st.info.on) || st.open;
+  }
+  new MutationObserver(function () { clearTimeout(sync._t); sync._t = setTimeout(sync, 150); }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  window.aiRefresh = function () { st.tok = ''; sync(); };
+
+  /* بطاقة إعداد المساعد (مدير النظام) */
+  window.aiCard = function () {
+    var ok = false; try { ok = role() === 'admin'; } catch (e) {}
+    if (!ok) return '';
+    return '<div class="card" id="aiCard"><h3 class="sec-t" style="font-size:14px">المساعد الذكي</h3>' +
+      '<p class="sec-s">مساعد يجيب عن أسئلة المستخدمين من بيانات النظام بصلاحيات كل مستخدم، ويكتب الرسائل. للقراءة فقط: لا يرفع ولا يعتمد ولا يعدّل شيئاً. يعمل عبر سكربت Google المربوط أعلاه، والمفتاح يُحفظ في السكربت فقط.</p>' +
+      '<div id="aiSt" class="hint" style="margin-bottom:10px">…</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
+      '<div style="flex:1;min-width:220px"><label class="lbl" for="aiMd">النموذج</label><input class="field mono" id="aiMd" dir="ltr" style="text-align:right" autocomplete="off"></div>' +
+      '<div style="flex:1;min-width:220px"><label class="lbl" for="aiKy">مفتاح الخدمة (API key)</label><input class="field mono" id="aiKy" type="password" dir="ltr" style="text-align:right" autocomplete="off"></div></div>' +
+      '<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">رابط المزوّد (اختياري)</summary><input class="field mono" id="aiUr" dir="ltr" style="text-align:right;margin-top:6px" placeholder="https://openrouter.ai/api/v1/chat/completions" autocomplete="off"></details>' +
+      '<div class="acts" style="margin-top:10px;display:flex;gap:8px"><button type="button" class="btn primary" id="aiGo">حفظ واختبار</button><button type="button" class="btn ghost" id="aiOff" hidden>إيقاف المساعد</button></div>' +
+      '<div class="err" id="aiErr" hidden style="margin-top:8px"></div>' +
+      '<p class="hint" style="margin-top:10px">المجاني: أنشئ حساباً في console.groq.com بحساب الشركة، ثم API Keys ← Create API Key والصقه هنا. النموذج: openai/gpt-oss-120b، ورابط المزوّد: https://api.groq.com/openai/v1/chat/completions</p></div>';
+  };
+  function aiDraw(i) {
+    var s = document.querySelector('#aiSt');
+    if (!s) return;
+    var md = document.querySelector('#aiMd');
+    if (md && !md.value) md.value = i.model || i.def || '';
+    var ky = document.querySelector('#aiKy');
+    if (ky) ky.placeholder = i.on ? 'محفوظ — اتركه فارغاً للإبقاء عليه' : 'sk-or-v1-…';
+    s.className = 'hint' + (i.on ? ' ok' : '');
+    s.innerHTML = !i.drive ? 'يحتاج ربط Google Drive أولاً.' : i.on ? '<b>مفعّل</b> — النموذج: <span class="mono" dir="ltr">' + h(i.model) + '</span>' : 'غير مفعّل.' + (i.bridge < 4 ? ' يحتاج تحديث كود الربط في Google قبل التفعيل.' : '');
+    var off = document.querySelector('#aiOff'); if (off) off.hidden = !i.on;
+  }
+  var aiSeen = null;
+  new MutationObserver(function () {
+    var c = document.querySelector('#aiSt');
+    if (!c || c === aiSeen) return;
+    aiSeen = c;
+    call('aiInfo', S.token).then(aiDraw, function () {});
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('#aiGo,#aiOff') : null;
+    if (!b || b.disabled) return;
+    var err = document.querySelector('#aiErr'), lbl = b.textContent;
+    err.hidden = true; b.disabled = true; b.textContent = b.id === 'aiGo' ? 'جارٍ الاختبار…' : '…';
+    var p = b.id === 'aiOff' ? call('aiSetup', S.token, { off: true })
+      : call('aiSetup', S.token, { model: document.querySelector('#aiMd').value, key: document.querySelector('#aiKy').value, url: document.querySelector('#aiUr').value });
+    p.then(function (i) {
+      b.disabled = false; b.textContent = lbl;
+      document.querySelector('#aiKy').value = '';
+      aiDraw(i); window.aiRefresh(); toast(i.on ? 'تم تفعيل المساعد' : 'تم إيقاف المساعد');
+    }, function (e) { b.disabled = false; b.textContent = lbl; err.textContent = e.message; err.hidden = false; });
+  });
+})();
+
+/* ===== تحديث النظام من داخل التطبيق ===== */
+(function () {
+  'use strict';
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function isApp() { return !!(window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function'); }
+  function nat() { return window.flutter_inappwebview.callHandler.apply(window.flutter_inappwebview, arguments); }
+  function tok() { try { return typeof S !== 'undefined' && S && S.token || ''; } catch (e) { return ''; } }
+  var ERR = {
+    URL: 'رابط التحديث غير صحيح.',
+    NET: 'تعذّر الاتصال بموقع التحديث. تأكد من الإنترنت ثم أعد المحاولة.',
+    NONE: 'لا توجد بيانات تحديث في الموقع بعد. شغّل «تحديث تم» على الكمبيوتر أولاً.',
+    BAD: 'بيانات التحديث في الموقع غير مكتملة. شغّل «تحديث تم» على الكمبيوتر مرة أخرى.',
+    BUSY: 'يجري تنزيل تحديث الآن، انتظر قليلاً.',
+    FAIL: 'تعذّر تنزيل التحديث. أعد المحاولة بعد قليل.'
+  };
+  function errText(r) { return ERR[r && r.error] || ERR.FAIL; }
+  function check(url) { return nat('updateCheck', url).then(function (r) { if (!r || !r.ok) throw new Error(errText(r)); return r; }); }
+  function apply(url) { return nat('updateApply', url).then(function (r) { if (!r || !r.ok) throw new Error(errText(r)); return r; }); }
+
+  var ready = 0, bar = null;
+  function banner() {
+    if (bar) return;
+    bar = document.createElement('div');
+    bar.setAttribute('dir', 'rtl');
+    bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99990;background:#00286C;color:#fff;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;font:500 13.5px/1.7 "IBM Plex Sans Arabic",Tahoma,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:calc(100vw - 24px)';
+    bar.innerHTML = '<span>نزل تحديث جديد للنظام.</span><button type="button" id="upNow" style="border:0;border-radius:8px;padding:5px 14px;background:#fff;color:#00286C;font:inherit;font-weight:700;cursor:pointer">تطبيق الآن</button><button type="button" id="upLater" style="border:1px solid #ffffff80;border-radius:8px;padding:5px 12px;background:transparent;color:#fff;font:inherit;cursor:pointer">لاحقاً</button>';
+    document.body.appendChild(bar);
+    bar.querySelector('#upNow').onclick = function () { location.reload(); };
+    bar.querySelector('#upLater').onclick = function () { bar.remove(); bar = null; };
+  }
+  /* بعد الدخول: يتحقق كل جهاز بنفسه عند الفتح ثم كل 6 ساعات، وينزّل التحديث في الخلفية */
+  var last = 0, running = false;
+  function auto() {
+    if (!isApp() || running || !tok() || Date.now() - last < 6 * 3600 * 1000) return;
+    running = true; last = Date.now();
+    call('updateInfo', tok()).then(function (i) {
+      if (!i.url) return;
+      return check(i.url).then(function (c) {
+        if (!c.newer) return;
+        return apply(i.url).then(function (r) { ready = r.v; banner(); draw(); });
+      });
+    }).catch(function () {}).then(function () { running = false; });
+  }
+  setInterval(auto, 5000);
+
+  window.updCard = function () {
+    return '<div class="card" id="upCard"><h3 class="sec-t" style="font-size:14px">تحديث النظام</h3><div id="upBody"><div class="hint">…</div></div></div>';
+  };
+  function draw() {
+    var box = document.querySelector('#upBody');
+    if (!box || !tok()) return;
+    Promise.all([call('updateInfo', tok()), isApp() ? nat('appVersion') : Promise.resolve(null)]).then(function (r) {
+      var i = r[0], v = r[1], html = '';
+      if (!isApp()) html += '<p class="sec-s">نسخة المتصفح والآيفون تتحدث تلقائياً عند فتحها.</p>';
+      else {
+        html += '<p class="sec-s">رقم النسخة على هذا الجهاز: <b>' + h(v && v.current || '—') + '</b>' + (ready ? ' — نزل التحديث ' + h(ready) + ' وينتظر التطبيق' : '') + '. التحديثات تنزل تلقائياً عند فتح النظام، ويمكنك التحقق الآن.</p>';
+        html += i.url ? '<button type="button" class="btn primary" id="upGo">' + (ready ? 'تطبيق التحديث الآن' : 'تحقق من التحديث') + '</button>' : '<div class="hint">لم يُضبط رابط التحديث بعد' + (i.admin ? '.' : '، يضبطه مدير النظام.') + '</div>';
+      }
+      if (i.admin) {
+        var guess = i.url || (!isApp() && /^https:/.test(location.protocol) ? location.origin + location.pathname.replace(/[^\/]*$/, '') : '');
+        html += '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line,#e5e7eb)"><label class="lbl" for="upUrl">رابط التحديث (رابط نسخة الآيفون)</label>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input class="field mono" dir="ltr" id="upUrl" style="flex:1;min-width:220px" placeholder="https://…github.io/…/" value="' + h(guess) + '">' +
+          '<button type="button" class="btn ghost" id="upSave">حفظ</button></div>' +
+          '<div class="hint" style="margin-top:6px">يُضبط مرة واحدة، وتأخذه كل الأجهزة تلقائياً.</div></div>';
+      }
+      html += '<div class="hint" id="upMsg" style="margin-top:8px"></div>';
+      box.innerHTML = html;
+    }, function () {});
+  }
+  var seen = null;
+  new MutationObserver(function () {
+    var c = document.querySelector('#upBody');
+    if (!c || c === seen) return;
+    seen = c; draw();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  function msg(t, bad) { var m = document.querySelector('#upMsg'); if (m) { m.className = bad ? 'err' : 'hint'; m.textContent = t; } }
+  document.addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target.closest('#upGo,#upSave') : null;
+    if (!t || t.disabled) return;
+    ev.preventDefault();
+    if (t.id === 'upSave') {
+      t.disabled = true;
+      call('updateSet', tok(), document.querySelector('#upUrl').value).then(function () { t.disabled = false; toast('تم الحفظ'); last = 0; draw(); }, function (e) { t.disabled = false; msg(e.message, true); });
+      return;
+    }
+    if (ready) { location.reload(); return; }
+    t.disabled = true; msg('جارٍ التحقق…');
+    call('updateInfo', tok()).then(function (i) {
+      return check(i.url).then(function (c) {
+        if (!c.newer) { t.disabled = false; msg('النظام محدّث، لا يوجد تحديث جديد (النسخة ' + c.current + ').'); return; }
+        msg('جارٍ تنزيل التحديث ' + c.latest + '…');
+        return apply(i.url).then(function (r) { ready = r.v; msg('تم تنزيل التحديث، جارٍ التطبيق…'); setTimeout(function () { location.reload(); }, 600); });
+      });
+    }).catch(function (e) { t.disabled = false; msg(e.message, true); });
+  });
+})();
