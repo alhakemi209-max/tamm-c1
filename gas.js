@@ -421,6 +421,22 @@
       db = fb.firestore(app); FV = fb.firestore.FieldValue;
       try { db.settings({ cacheSizeBytes: fb.firestore.CACHE_SIZE_UNLIMITED, ignoreUndefinedProperties: true, merge: true }); } catch (e) {}
       root = db.collection('tamm').doc('main');
+      /* بعد الرجوع من الخلفية (خصوصاً الآيفون) قد يبقى اتصال المزامنة معلّقاً بصمت: نعيد فتحه */
+      if (!TAMM._resumeHook && G.document && db.disableNetwork) {
+        TAMM._resumeHook = 1;
+        var hidAt = 0, kicking = false;
+        var kick = function () {
+          if (kicking || !db) return; kicking = true;
+          db.disableNetwork().then(function () { return db.enableNetwork(); }).catch(function () {}).then(function () { kicking = false; });
+        };
+        G.document.addEventListener('visibilitychange', function () {
+          if (G.document.hidden) { hidAt = Date.now(); return; }
+          if (hidAt && Date.now() - hidAt > 15000) kick();
+          hidAt = 0;
+        });
+        if (G.addEventListener) { G.addEventListener('online', kick); G.addEventListener('pageshow', function (e) { if (e && e.persisted) kick(); }); }
+        TAMM.resync = kick;
+      }
       if (!db.enablePersistence) { persistOk = false; return Promise.resolve(); }
       var multi = false, SLOW = {};
       step('local-open');
