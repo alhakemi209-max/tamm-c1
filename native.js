@@ -431,7 +431,8 @@
     return mode;
   }
   window.tammTheme = applyTheme;
-  if (lsG('tamm_theme')) { try { applyTheme(lsG('tamm_theme')); } catch (e) {} }
+  /* المظهر الافتراضي هو الزجاجي الداكن، ويمكن التحويل للنهاري من المساعد */
+  try { applyTheme(lsG('tamm_theme') || 'dark'); } catch (e) {}
   st.speak = lsG('tamm_ai_speak') === '1';
   /* في الآيفون والآيباد التعرّف على الصوت داخل الصفحة يعلّق التطبيق، فيُستخدم ميكروفون لوحة المفاتيح بدلاً منه */
   var IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
