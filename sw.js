@@ -1,5 +1,5 @@
 /* تم للتحويلات — حفظ ملفات الواجهة على الجهاز: الشبكة أولاً، ثم النسخة المحفوظة عند انقطاع الاتصال */
-const CACHE = 'tamm-shell-v30';
+const CACHE = 'tamm-shell-v31';
 const CORE = ['./', 'index.html', 'engine.html', 'gas.js', 'code.js', 'app_engine.js', 'native.js', 'drive_bridge.gs', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
@@ -16,7 +16,12 @@ self.addEventListener('fetch', e => {
     const cache = await caches.open(CACHE);
     try {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
-      const res = await fetch(req, { cache: 'no-store', signal: ctl.signal });
+      /* ملفات النظام تُطلب دائماً بأحدث نسخة منشورة (تتجاوز تخزين الشبكة المؤقت 10 دقائق) */
+      const fresh = !/\/(vendor|icons)\//.test(url.pathname);
+      let res = fresh
+        ? await fetch(url.href + (url.search ? '&' : '?') + '_tv=' + Date.now(), { cache: 'no-store', signal: ctl.signal, credentials: 'same-origin' })
+        : await fetch(req, { cache: 'no-store', signal: ctl.signal });
+      if (res && (res.redirected || !res.ok) && fresh) res = await fetch(req, { cache: 'no-store' });
       clearTimeout(timer);
       if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
       return res;

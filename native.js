@@ -665,11 +665,7 @@
     bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99990;background:#00286C;color:#fff;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;font:500 13.5px/1.7 "IBM Plex Sans Arabic",Tahoma,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:calc(100vw - 24px)';
     bar.innerHTML = '<span>نزل تحديث جديد للنظام.</span><button type="button" id="upNow" style="border:0;border-radius:8px;padding:5px 14px;background:#fff;color:#00286C;font:inherit;font-weight:700;cursor:pointer">تطبيق الآن</button><button type="button" id="upLater" style="border:1px solid #ffffff80;border-radius:8px;padding:5px 12px;background:transparent;color:#fff;font:inherit;cursor:pointer">لاحقاً</button>';
     document.body.appendChild(bar);
-    bar.querySelector('#upNow').onclick = function () {
-      if (webNew && navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
-        navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); }).catch(function () {}).then(function () { location.reload(); });
-      } else location.reload();
-    };
+    bar.querySelector('#upNow').onclick = function () { if (webNew) freshReload(); else location.reload(); };
     bar.querySelector('#upLater').onclick = function () { bar.remove(); bar = null; };
   }
   /* بعد الدخول: يتحقق كل جهاز بنفسه عند الفتح ثم كل 10 دقائق، وينزّل التحديث في الخلفية */
@@ -682,9 +678,18 @@
   /* عند الرجوع للنظام من الخلفية وتحديث جاهز: يُطبَّق مباشرة إن لم يكن المستخدم في منتصف إدخال */
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    if ((ready || webNew) && quiet()) { location.reload(); return; }
+    if ((ready || webNew) && quiet()) { if (webNew) freshReload(); else location.reload(); return; }
     last = 0; setTimeout(auto, 1500); setTimeout(webCheck, 1500);
   });
+  /* نسخة الآيفون والمتصفح: عامل خلفي يجلب أحدث الملفات دائماً */
+  var swReg = null;
+  if (!isApp() && /^https:/.test(location.protocol) && 'serviceWorker' in navigator) {
+    try { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (r) { swReg = r; }).catch(function () {}); } catch (e) {}
+  }
+  function freshReload() {
+    var go = function () { location.replace(location.pathname + '?v=' + (webNew || Date.now()) + location.hash); };
+    if (swReg && swReg.update) swReg.update().catch(function () {}).then(go); else go();
+  }
   /* نسخة الآيفون والمتصفح: فحص رقم النسخة المنشورة */
   function webCheck() {
     if (isApp() || !/^https?:/.test(location.protocol) || webNew) return;
@@ -692,10 +697,10 @@
       var v = j && Number(j.v) || 0;
       if (!v) return;
       if (!webV) { webV = v; return; }
-      if (v > webV) { webNew = v; banner(); }
+      if (v > webV) { webNew = v; if (quiet()) freshReload(); else banner(); }
     }).catch(function () {});
   }
-  webCheck(); setInterval(webCheck, 10 * 60 * 1000);
+  webCheck(); setInterval(webCheck, 3 * 60 * 1000);
   function auto() {
     if (!isApp() || running || !tok() || Date.now() - last < 10 * 60 * 1000) return;
     running = true; last = Date.now();
