@@ -524,6 +524,23 @@ function updateSet(e, url) {
 }
 API_FNS.updateInfo = 1; API_FNS.updateSet = 1;
 
+/* الإيصال يخص مورد الطلب فعلاً: بالحساب أو الاسم أو رقم الطلب — المبلغ وحده لا يكفي أبداً */
+function rcIdCheck_(b, m, V) {
+  if (m.trId && String(m.trId) === b.id) return '';
+  const acct = String(m.toAccount || ''), iban = String(m.toIban || '').replace(/\s/g, '').toUpperCase();
+  const vend = (V || []).find(function (v) { return v.key === b.vendorKey; }) || null;
+  const accHit = !!((acct || iban) && (b.iban && (iban && iban === b.iban || acct && acctEq_(b.iban, acct) || acct && String(b.iban).length === 24 && acctEq_(String(b.iban).slice(6), acct)) ||
+    vend && vendorOfAcct_([vend], acct || iban)));
+  const owner = acct || iban ? vendorOfAcct_(V || [], acct || iban) : null;
+  if (owner && vend && owner.key !== vend.key && !accHit) return 'الإيصال لحساب المورد «' + owner.name + '» وليس «' + b.vendorName + '» صاحب الطلب ' + b.id + '. اختر الطلب الصحيح، أو اختره يدوياً إن كنت متأكداً.';
+  const a = coreName_(b.vendorName), c = coreName_(m.toName || '');
+  const byName = m.toName ? vendorOfName_(V || [], m.toName) : null;
+  const nameHit = !!(a.length >= 4 && c.length >= 4 && (a.indexOf(c) >= 0 || c.indexOf(a) >= 0) || byName && vend && byName.key === vend.key);
+  if (accHit || nameHit) return '';
+  if (!acct && !iban && !m.toName) return 'لم يُقرأ اسم المستفيد ولا حسابه من الإيصال، فلا يمكن التأكد أنه للطلب ' + b.id + '. اختر الطلب يدوياً إن كنت متأكداً.';
+  return 'المستفيد في الإيصال (' + (m.toName || acct || iban) + ') لا يطابق مورد الطلب ' + b.id + ' «' + b.vendorName + '». المبلغ وحده لا يكفي للربط — اختر الطلب يدوياً إن كنت متأكداً.';
+}
+
 /* التحويل له إيصال فعلاً: مرفق به مباشرة أو بحوالة البنك المرتبطة به */
 let _rcMv = null, _rcAt = 0;
 function rcHas_(t) {
