@@ -628,20 +628,28 @@
     function dropChunks(ref, n) {
       for (var i = 0; i < (n || 0); i++) ref.collection('c').doc(String(i)).delete().catch(function () {});
     }
-    this.getFile = function (id) {
-      var ref = col('files').doc(id);
-      return ref.get().then(function (s) {
-        if (!s.exists) return null;
+    /* ملف سُجّل للتو من جهاز آخر قد يصل وصفه قبل اكتمال رفع أجزائه: يُنتظر قليلاً ويُعاد، ثم تُعرض رسالة واضحة */
+    var UPLOADING = 'الإيصال ما زال يُرفع من الجهاز الذي سجّله. تأكد أن البرنامج مفتوح ومتصل بالإنترنت على ذلك الجهاز، ثم حاول بعد لحظات.';
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    this.getFile = function (id, again) {
+      var ref = col('files').doc(id), self = this;
+      return (again ? ref.get({ source: 'server' }) : ref.get()).then(function (s) {
+        if (!s.exists) return again ? null : wait(3000).then(function () { return self.getFile(id, 1); });
         var m = s.data();
-        if (m.st === 'd' && m.drive) {
-          return TAMM.drive.call('get', { id: m.drive }).then(function (r) {
-            return { name: r.name || m.name, mime: r.mime || m.mime, data: r.data };
-          }, function (e) {
-            if (/غير موجود/.test(e.message)) return null;
-            throw e;
+        if (!(m.st === 'd' && m.drive)) {
+          return readChunks(ref, m).then(function (f) {
+            if (f) return f;
+            if ((again || 0) < 2) return wait(3500).then(function () { return self.getFile(id, (again || 0) + 1); });
+            if (Date.now() - (Number(m.t) || 0) < 864e5) throw new Error(UPLOADING);
+            return null;
           });
         }
-        return readChunks(ref, m);
+        return TAMM.drive.call('get', { id: m.drive }).then(function (r) {
+          return { name: r.name || m.name, mime: r.mime || m.mime, data: r.data };
+        }, function (e) {
+          if (/غير موجود/.test(e.message)) return null;
+          throw e;
+        });
       }).catch(function (e) { throw offlineErr(e); });
     };
     this.delFile = function (id) {

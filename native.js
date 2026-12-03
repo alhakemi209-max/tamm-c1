@@ -2738,11 +2738,11 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var cw = function (n, one, two, few, many) { return n === 1 ? one : n === 2 ? two : n + (n <= 10 ? few : many); };
       var sum = cw(D.length, 'مجلداً واحداً', 'مجلدين', ' مجلدات', ' مجلداً') + (subs ? ' وبداخلها ' + cw(subs, 'مجلد فرعي', 'مجلدان فرعيان', ' مجلدات فرعية', ' مجلداً فرعياً') : '') + (miss ? ' — ' + cw(miss, 'واحد', 'اثنان', '', '') + ' غير موجود' : '');
       host.innerHTML = '<div class="ib-top"><span class="ib-ic">' + FOLD + '</span><span class="ib-tx"><b>السحب التلقائي مفعّل' + (IB.busy ? ' — <span class="spin"></span> جارٍ السحب…' : '') + '</b><small>يراقب ' + sum + '</small>' +
-        (IB.last ? '<small>آخر سحب ' + ago(IB.last.t) + ': ' + IB.last.n + ' إيصال' + (IB.last.done ? ' — سُجّل ' + IB.last.done + ' تلقائياً' : '') + (IB.last.rev ? ' — ' + IB.last.rev + ' للمراجعة' : '') + '</small>' : '') + '</span>' +
+        (IB.last ? '<small>آخر سحب ' + ago(IB.last.t) + ': ' + IB.last.n + ' إيصال' + (IB.last.done ? ' — سُجّل ' + IB.last.done + ' تلقائياً' : '') + (IB.last.rev ? ' — ' + IB.last.rev + ' للمراجعة' : '') + (IB.last.dup ? ' — ' + IB.last.dup + ' مرفوع مسبقاً' : '') + '</small>' : '') + '</span>' +
         '<label class="ib-sw" title="الإيصالات المطابقة للطلب (المورد والمبلغ والفرع) تُسجّل وتوزّع على الفروع بدون ضغط «اعتماد»"><input type="checkbox" id="ibAuto"' + (auto() ? ' checked' : '') + '><span>اعتماد المطابق تلقائياً</span></label>' +
         '<button class="btn ghost sm" id="ibList" type="button">المجلدات ' + (IB.open ? '▴' : '▾') + '</button><button class="btn primary sm" id="ibPick" type="button">+ إضافة مجلد</button></div>' +
         (IB.open ? '<div class="ib-list">' + D.map(function (d, i) { return '<div class="ib-row' + (d.exists ? '' : ' miss') + '"><span class="ib-p" dir="ltr" title="' + e2(d.path) + '">' + e2(d.path) + '</span><small>' + (d.exists ? (d.subs ? 'ومجلداته الفرعية (' + d.subs + ')' : '') : 'غير موجود') + '</small><button type="button" class="ib-x" data-ibx="' + i + '" aria-label="إزالة المجلد">×</button></div>'; }).join('') +
-          '<div class="ib-note">يُسحب فقط ما يُحفظ بعد إضافة المجلد — الإيصالات السابقة فيه تبقى كما هي. يشمل المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع)، وبعد التسجيل ينتقل الإيصال إلى «تم الرفع» داخل مجلده.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
+          '<div class="ib-note">يُسحب فقط ما يُحفظ بعد إضافة المجلد — الإيصالات السابقة فيه تبقى كما هي. يشمل المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع). الإيصال يبقى في مجلده كما هو بعد التسجيل، ولا يُسحب مرة ثانية.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
       $('#ibAuto').onchange = function () { try { localStorage.setItem(AUTO_K, this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? 'الإيصالات المطابقة تُسجّل تلقائياً' : 'الإيصالات تُسحب وتنتظر ضغطك «اعتماد وتسجيل»'); };
       $('#ibList').onclick = function () { IB.open = !IB.open; paint(); };
       host.querySelectorAll('[data-ibx]').forEach(function (b) { b.onclick = async function () { var d = D[Number(b.dataset.ibx)]; if (!d) return; try { await nat('inboxRemove', d.path); } catch (e) {} await status(); toast('أُزيل المجلد من السحب التلقائي'); }; });
@@ -2754,6 +2754,12 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       busy(b, false); await status(); IB.on && tick();
     };
   }
+  /* الإيصال المسجَّل يبقى في مجلده كما هو (مجلد كل فرع يبقى أرشيفه)، ويُحفظ هنا أنه سُحب حتى لا يُسحب مرة أخرى */
+  var DONE_K = 'tamm_inbox_done', DONE = null;
+  function fkey(f) { var s = String(f.path).toLowerCase() + '|' + f.size + '|' + f.mtime, h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + s.length.toString(36); }
+  function doneSet() { if (!DONE) { DONE = {}; try { (localStorage.getItem(DONE_K) || '').split(',').forEach(function (k) { k && (DONE[k] = 1); }); } catch (e) {} } return DONE; }
+  function markDone(k) { k && (doneSet()[k] = 1); }
+  function saveDone() { try { var a = Object.keys(doneSet()); a.length > 40000 && (a = a.slice(-40000)); localStorage.setItem(DONE_K, a.join(',')); } catch (e) {} }
   async function toFile(f) {
     var r = await nat('inboxRead', f.path); if (!r || !r.ok || !r.data) return null;
     var s = atob(r.data), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
@@ -2765,13 +2771,14 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     IB.busy = true;
     try {
       var L = (await nat('inboxList')) || [];
-      var fresh = L.filter(function (f) { return !IB.seen[f.path + '|' + f.size + '|' + f.mtime]; }).slice(0, 50);
+      var dn = doneSet();
+      var fresh = L.filter(function (f) { return !IB.seen[f.path + '|' + f.size + '|' + f.mtime] && !dn[fkey(f)]; }).slice(0, 50);
       if (!fresh.length) return;
       paint();
       var files = [], hs = {};
       for (var i = 0; i < fresh.length; i++) {
         var f = fresh[i]; IB.seen[f.path + '|' + f.size + '|' + f.mtime] = 1;
-        try { var x = await toFile(f); if (!x) continue; files.push(x.file); IB.path[x.hash] = f.path; hs[x.hash] = 1; } catch (e) {}
+        try { var x = await toFile(f); if (!x) continue; files.push(x.file); IB.path[x.hash] = fkey(f); hs[x.hash] = 1; } catch (e) {}
       }
       if (!files.length) return;
       var tmp = null;
@@ -2780,17 +2787,18 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var mine = S.rc.filter(function (r) { return hs[r.hash]; });
       // ما رُفع سابقاً: يُنقل من المجلد ولا يبقى في القائمة
       var dups = mine.filter(function (r) { return r.status === 'dup'; });
-      for (var d = 0; d < dups.length; d++) { try { await nat('inboxDone', IB.path[dups[d].hash]); } catch (e) {} }
-      if (dups.length) S.rc = S.rc.filter(function (r) { return dups.indexOf(r) < 0; });
+      for (var d = 0; d < dups.length; d++) { markDone(IB.path[dups[d].hash]); delete IB.path[dups[d].hash]; }
+      saveDone();
+      // تبقى ظاهرة في القائمة بحالة «مرفوع مسبقاً» حتى يُعرف لماذا لم تُسجّل
       var done = 0;
       if (auto()) {
         var ok = mine.filter(function (r) { if (r.status !== 'ok' || !r.include || r.result) return false; try { var q = nmIssue(r); return !q || q.same; } catch (e) { return true; } });
         done = await applyAuto(ok);
       }
       var rev = mine.filter(function (r) { return !r.result && r.status !== 'dup'; }).length;
-      IB.last = { t: Date.now(), n: files.length, done: done, rev: rev };
+      IB.last = { t: Date.now(), n: files.length, done: done, rev: rev, dup: dups.length };
       try { S.view === 'match' && drawReceipts(); } catch (e) {}
-      if (done || rev) toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' على طلباته' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : ''));
+      toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' على طلباته' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : ''), !done && !rev);
       try { window.ntfAdd && rev && ntfAdd([{ k: 'إيصالات للمراجعة', x: rev + ' إيصال سُحب من المجلد وينتظر المراجعة', t: Date.now() }]); } catch (e) {}
     } catch (e) {
     } finally {
@@ -2816,7 +2824,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   /* كل إيصال سُجّل (تلقائياً أو بضغط «اعتماد وتسجيل») يُنقل إلى «تم الرفع» */
   async function moveDone() {
     var L = (S.rc || []).filter(function (r) { return r.result === 'done' && IB.path[r.hash]; });
-    for (var i = 0; i < L.length; i++) { var p = IB.path[L[i].hash]; delete IB.path[L[i].hash]; try { await nat('inboxDone', p); } catch (e) {} }
+    for (var i = 0; i < L.length; i++) { markDone(IB.path[L[i].hash]); delete IB.path[L[i].hash]; }
+    L.length && saveDone();
   }
   function hook() {
     if (typeof window.renderMatch !== 'function' || typeof window.applyReceipts !== 'function') return false;
