@@ -1552,7 +1552,7 @@ function dmContacts(e) {
     if (m.fromUser !== me.username && m.toUser !== me.username) return;
     const o = m.fromUser === me.username ? m.toUser : m.fromUser, t = T[o] || (T[o] = { lastAt: 0, last: '', mine: false, unread: 0, n: 0 }), at = Number(m.at) || 0;
     t.n++;
-    if (at >= t.lastAt) { t.lastAt = at; t.last = String(m.text).slice(0, 80); t.mine = m.fromUser === me.username; }
+    if (at >= t.lastAt) { t.lastAt = at; t.last = msgPreview_(m); t.mine = m.fromUser === me.username; }
     if (m.toUser === me.username && !m.readAt) t.unread++;
   });
   const list = rows_('users').filter(function (u) { return u.username !== me.username && (u.active === 'نعم' || T[u.username]); }).map(function (u) {
@@ -1575,23 +1575,25 @@ function dmGet(e, u, mark) {
   L.sort(function (a, b) { return (Number(a.at) || 0) - (Number(b.at) || 0); });
   const um = usersMap_();
   return { u: p.username, name: shownName_(um, p.username, me), role: ROLES[p._role || p.role] || p.role, branch: brTxt_(p), unread: dmUn_(me),
-    msgs: L.slice(-200).map(function (m) { return { id: m.id, at: Number(m.at) || 0, mine: m.fromUser === me.username, text: m.text, read: !!m.readAt }; }) };
+    now: Date.now(), msgs: L.slice(-200).map(function (m) { return msgDecor_({ id: m.id, at: Number(m.at) || 0, mine: m.fromUser === me.username, text: m.text, read: !!m.readAt }, m); }) };
 }
-function dmSend(e, u, text) {
+function dmSend(e, u, text, file) {
   const me = auth_(e), p = dmPeer_(me, u);
   if (p.active !== 'نعم') throw new Error('هذا المستخدم موقوف.');
   text = String(text || '').replace(/\r/g, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
-  if (!text) throw new Error('اكتب الرسالة أولاً.');
+  const hasF = !!(file && file.data);
+  if (!text && !hasF) throw new Error('اكتب الرسالة أولاً.');
   if (text.length > 1500) throw new Error('الرسالة طويلة جداً (الحد 1500 حرف).');
   const c = CacheService.getScriptCache(), k = 'chat_' + me.username, n = Number(c.get(k) || 0);
   if (n >= 30) throw new Error('رسائل كثيرة خلال وقت قصير. انتظر دقيقة.');
   c.put(k, String(n + 1), 60);
   withLock_(function () {
     const at = Date.now();
-    write_('dms', { id: 'D-' + at.toString(36) + Math.random().toString(36).slice(2, 6), time: now_(), at: String(at), pair: dmPair_(me.username, p.username), fromUser: me.username, toUser: p.username, text: text, readAt: '' }, null);
+    const md = hasF ? msgFileSave_(file) : null;
+    write_('dms', { id: 'D-' + at.toString(36) + Math.random().toString(36).slice(2, 6), time: now_(), at: String(at), pair: dmPair_(me.username, p.username), fromUser: me.username, toUser: p.username, text: text, readAt: '', media: md ? JSON.stringify(md) : '', editedAt: '', deletedAt: '' }, null);
     try {
       let r = []; try { r = JSON.parse(c.get('evts') || '[]'); } catch (x) { r = []; }
-      r.push({ t: at, a: 'dm', k: 'رسالة خاصة', id: '@' + p.username, b: '', b2: '', x: (shownName_(usersMap_(), me.username, p) + ': ' + text).slice(0, 110), by: me.username });
+      r.push({ t: at, a: 'dm', k: 'رسالة خاصة', id: '@' + p.username, b: '', b2: '', x: (shownName_(usersMap_(), me.username, p) + ': ' + (text || ('📎 ' + (md ? md.name : '')))).slice(0, 110), by: me.username });
       r.length > 150 && (r = r.slice(-150));
       c.put('evts', JSON.stringify(r), 21600);
       c.put('crev', revNew_(), 21600);
@@ -1606,7 +1608,10 @@ API_FNS.dmContacts = 1; API_FNS.dmGet = 1; API_FNS.dmSend = 1;
     const r = p0.apply(this, arguments);
     try {
       const me = authLite_(e), f = Number(since) || 0;
-      r.dm = { un: rows_('dms').filter(function (m) { return m.toUser === me.username && !m.readAt; }).length, news: [] };
+      let sN = 0, sA = 0, sE = '', sH = 0;
+      const D = rows_('dms');
+      D.forEach(function (m) { if (m.toUser !== me.username && m.fromUser !== me.username) return; sN++; sA = Math.max(sA, Number(m.at) || 0); m.editedAt && sN++; m.deletedAt && (sN += 1000); if (m.editedAt) { const tx = String(m.text || ''); for (let i = 0; i < tx.length; i++) sH = (sH * 31 + tx.charCodeAt(i)) | 0; } const z = String(m.deletedAt || m.editedAt || ''); z > sE && (sE = z); });
+      r.dm = { un: D.filter(function (m) { return m.toUser === me.username && !m.readAt; }).length, news: [], sig: sN + ':' + sA + ':' + sE + ':' + sH };
       if (f) {
         let ev = []; try { ev = JSON.parse(CacheService.getScriptCache().get('evts') || '[]'); } catch (x) {}
         r.dm.news = ev.filter(function (d) { return d.a === 'dm' && d.id === '@' + me.username && d.t > f && d.by !== me.username; }).slice(-8).map(function (d) { return { from: d.by, x: d.x, t: d.t }; });
@@ -1715,3 +1720,136 @@ function linkMovement(e, mid, rid, force) {
   });
 }
 API_FNS.linkMovement = 1;
+
+
+/* ===== المراسلة: الوسائط، تعديل الرسالة خلال 5 دقائق، وحذفها من الطرفين خلال 30 دقيقة ===== */
+const MSG_EDIT_MS = 5 * 60 * 1000, MSG_DEL_MS = 30 * 60 * 1000;
+const MSG_MIME = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'application/pdf': '.pdf',
+  'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm', 'video/3gpp': '.3gp',
+  'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a', 'audio/aac': '.aac', 'audio/ogg': '.ogg', 'audio/webm': '.weba', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/amr': '.amr',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'application/vnd.ms-excel': '.xls', 'text/csv': '.csv', 'text/plain': '.txt' };
+(function () {
+  ['messages', 'dms'].forEach(function (t) {
+    const s = SCHEMA[t]; if (!s || !s.cols) return;
+    [['media', 'المرفق'], ['editedAt', 'عُدّلت'], ['deletedAt', 'حُذفت']].forEach(function (c) { if (!s.cols.some(function (x) { return x[0] === c[0]; })) s.cols.push(c); });
+  });
+})();
+function msgMedia_(m) { if (!m || !m.media) return null; try { const x = JSON.parse(m.media); return x && x.id ? x : null; } catch (e) { return null; } }
+function msgPreview_(m) {
+  if (m.deletedAt) return 'حُذفت رسالة';
+  const t = String(m.text || ''), md = msgMedia_(m);
+  return (t || (md ? '📎 ' + md.name : '')).slice(0, 80);
+}
+function msgDecor_(o, m) {
+  if (!m) return o;
+  if (m.deletedAt) { o.deleted = 1; o.text = ''; return o; }
+  m.editedAt && (o.edited = 1);
+  const md = msgMedia_(m);
+  md && (o.media = { name: md.name, mime: md.mime, size: md.size || 0 });
+  return o;
+}
+function msgClean_(t) { return String(t || '').replace(/\r/g, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
+function msgFileSave_(f) {
+  if (!f || !f.data) return null;
+  let mime = String(f.mime || '').toLowerCase().split(';')[0].trim();
+  mime === 'image/jpg' && (mime = 'image/jpeg');
+  const ext = MSG_MIME[mime];
+  if (!ext) throw new Error('نوع الملف غير مدعوم في المراسلة. المسموح: صور، فيديو، صوت، PDF، Word، Excel.');
+  const d = String(f.data).replace(/\s/g, '');
+  const size = Math.floor(d.length * 3 / 4) - (/==$/.test(d) ? 2 : /=$/.test(d) ? 1 : 0);
+  if (size > MAX_FILE) throw new Error('حجم الملف أكبر من 8 ميجابايت.');
+  if (size < 8) throw new Error('الملف فارغ.');
+  if (['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].indexOf(mime) >= 0 && !magicOk_(Utilities.base64Decode(d), mime)) throw new Error('محتوى الملف لا يطابق نوعه.');
+  let nm = String(f.name || '').replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  nm || (nm = (/^image\//.test(mime) ? 'صورة' : /^video\//.test(mime) ? 'فيديو' : /^audio\//.test(mime) ? 'تسجيل صوتي' : 'ملف'));
+  /\.[A-Za-z0-9]{2,5}$/.test(nm) || (nm += ext);
+  const id = TAMM.files.put(nm, mime, d);
+  return { id: id, name: nm, mime: mime, size: size };
+}
+function msgRow_(me, kind, id) {
+  const T = kind === 'd' ? 'dms' : 'messages', m = rows_(T).find(function (x) { return x.id === String(id || ''); });
+  if (!m) throw new Error('الرسالة غير موجودة.');
+  if (kind === 'd') { if (m.fromUser !== me.username && m.toUser !== me.username) throw new Error('غير مصرح.'); }
+  else chatBranch_(me, m.branch);
+  return { T: T, m: m };
+}
+function msgSignal_() { try { CacheService.getScriptCache().put('crev', revNew_(), 21600); } catch (x) {} }
+function msgFile(e, kind, id) {
+  const me = auth_(e), o = msgRow_(me, kind, id), md = msgMedia_(o.m);
+  if (o.m.deletedAt || !md) throw new Error('المرفق غير موجود أو حُذف.');
+  return fileOut_(md.id);
+}
+function msgEdit(e, kind, id, text) {
+  const me = auth_(e);
+  text = msgClean_(text);
+  if (text.length > 1500) throw new Error('الرسالة طويلة جداً (الحد 1500 حرف).');
+  return withLock_(function () {
+    const o = msgRow_(me, kind, id), m = o.m;
+    if (m.fromUser !== me.username) throw new Error('تقدر تعدّل رسائلك أنت فقط.');
+    if (m.deletedAt) throw new Error('الرسالة محذوفة.');
+    if (Date.now() - (Number(m.at) || 0) > MSG_EDIT_MS) throw new Error('انتهت مدة التعديل — يُسمح بالتعديل خلال 5 دقائق من الإرسال.');
+    if (!text && !msgMedia_(m)) throw new Error('اكتب الرسالة أولاً — أو احذفها.');
+    if (text === String(m.text || '')) return { ok: true, same: true };
+    m.text = text; m.editedAt = now_();
+    write_(o.T, m, m._r); msgSignal_();
+    return { ok: true };
+  });
+}
+function msgDelete(e, kind, id) {
+  const me = auth_(e);
+  return withLock_(function () {
+    const o = msgRow_(me, kind, id), m = o.m;
+    if (m.fromUser !== me.username) throw new Error('تقدر تحذف رسائلك أنت فقط.');
+    if (m.deletedAt) return { ok: true };
+    if (Date.now() - (Number(m.at) || 0) > MSG_DEL_MS) throw new Error('انتهت مدة الحذف — يُسمح بالحذف خلال 30 دقيقة من الإرسال.');
+    const md = msgMedia_(m), s = now_();
+    m.text = ''; m.media = ''; m.deletedAt = s; m.readAt || (m.readAt = s);
+    write_(o.T, m, m._r);
+    md && deleteFile_(md.id);
+    msgSignal_();
+    return { ok: true };
+  });
+}
+API_FNS.msgFile = 1; API_FNS.msgEdit = 1; API_FNS.msgDelete = 1;
+(function (G) {
+  const cs0 = G.chatSend, cg0 = G.chatGet, ct0 = G.chatThreads;
+  G.chatGet = function (e, n) {
+    const r = cg0.apply(this, arguments);
+    try {
+      const M = {};
+      rows_('messages').forEach(function (x) { x.branch === r.branch && (M[x.id] = x); });
+      (r.msgs || []).forEach(function (o) { msgDecor_(o, M[o.id]); });
+      r.now = Date.now();
+    } catch (x) {}
+    return r;
+  };
+  G.chatSend = function (e, n, t, f) {
+    if (!f || !f.data) return cs0.apply(this, arguments);
+    const r = auth_(e), o = chatBranch_(r, n);
+    t = msgClean_(t);
+    if (t.length > 1500) throw new Error('الرسالة طويلة جداً (الحد 1500 حرف).');
+    const c = CacheService.getScriptCache(), k = 'chat_' + r.username, cn = Number(c.get(k) || 0);
+    if (cn >= 30) throw new Error('رسائل كثيرة خلال وقت قصير. انتظر دقيقة.');
+    c.put(k, String(cn + 1), 60);
+    const s = withLock_(function () {
+      const md = msgFileSave_(f), q = seqAlloc_('CSEQ', 'C-', 6, 'messages', 'id');
+      const l = { id: q.next(), time: now_(), at: String(Date.now()), branch: o.branch, fromUser: r.username, fromSide: o.side, text: t, readAt: '', media: JSON.stringify(md), editedAt: '', deletedAt: '' };
+      q.save(); write_('messages', l, null);
+      events_([{ action: o.side === 'b' ? 'رسالة من الفرع' : 'رسالة من المسؤول', username: r.username, _b: o.branch, _x: (o.side === 'b' ? o.branch : 'مسؤول التحويلات') + ': ' + (t ? t.slice(0, 60) : '📎 ' + md.name) }]);
+      return { id: l.id, at: Number(l.at) };
+    });
+    const u = G.chatGet(e, n, true); u.id = s.id; u.at = s.at; return u;
+  };
+  G.chatThreads = function () {
+    const r = ct0.apply(this, arguments);
+    try {
+      if (r && r.threads) {
+        const L = {};
+        rows_('messages').forEach(function (m) { const a = Number(m.at) || 0; (!L[m.branch] || a >= L[m.branch].a) && (L[m.branch] = { a: a, m: m }); });
+        r.threads.forEach(function (t) { const x = L[t.branch]; x && t.n && (t.last = msgPreview_(x.m)); });
+      }
+    } catch (x) {}
+    return r;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
