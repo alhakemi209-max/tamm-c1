@@ -505,6 +505,20 @@ table.grid tr.st-warn{border-color:var(--warn);box-shadow:inset -3px 0 0 var(--w
 .mm-acts{display:grid;gap:9px}.mm-acts .btn{justify-content:space-between;width:100%}.mm-acts .btn small{font-weight:500;opacity:.75;font-size:11.5px}
 html.chat-lock .modal{z-index:60}
 </style>
+<style id="msgau">
+.cm-au{display:flex;align-items:center;gap:9px;min-width:190px;margin:2px 0 4px;direction:rtl}
+.cm-pl{width:34px;height:34px;border-radius:50%;border:0;background:var(--accent);color:#fff;display:grid;place-items:center;cursor:pointer;flex:none;padding:0}
+
+.cm-wv{position:relative;flex:1;height:6px;border-radius:3px;background:var(--line);cursor:pointer;overflow:hidden}
+.cm-wv i{position:absolute;top:0;bottom:0;right:0;width:0;background:var(--accent);border-radius:3px;transition:width .2s linear}
+.cm-au small{margin:0!important;min-width:36px;text-align:center}
+.chat-f #chM{background:transparent;color:var(--ink-2);border:1px solid var(--line);padding:0 9px;display:grid;place-items:center}
+.chat-f #chM:hover{color:var(--accent);border-color:var(--accent)}
+.chat-f #chM.on{background:#e5484d;color:#fff;border-color:#e5484d;animation:recP 1.2s infinite}
+.rec-dot{width:10px;height:10px;border-radius:50%;background:#e5484d;flex:none;animation:recP 1s infinite}
+#chRec b{flex:none;font-size:14px}#chRec small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes recP{50%{opacity:.35}}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>

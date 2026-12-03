@@ -2403,12 +2403,16 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     play: SV('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>'),
     aud: SV('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
     del: SV('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
-    x: SV('<path d="M6 6l12 12M18 6L6 18"/>')
+    x: SV('<path d="M6 6l12 12M18 6L6 18"/>'),
+    mic: SV('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+    pl: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    pa: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
   };
   var EXT = { pdf: 'application/pdf', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', amr: 'audio/amr',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel', csv: 'text/csv', txt: 'text/plain',
     jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
   var ACCEPT = 'image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt';
+  function dur(n) { n = Math.max(0, Math.round(Number(n) || 0)); return n ? Math.floor(n / 60) + ':' + ('0' + n % 60).slice(-2) : 'رسالة صوتية'; }
   function tm(at) { try { return chatTime(at); } catch (e) { return ''; } }
   function sz(n) { n = Number(n) || 0; return n >= 1048576 ? (n / 1048576).toFixed(1) + ' م.ب' : Math.max(1, Math.round(n / 1024)) + ' ك.ب'; }
   function fic(m) { m = m || ''; return /^video\//.test(m) ? IC.play : /^audio\//.test(m) ? IC.aud : IC.file; }
@@ -2424,7 +2428,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var md = '';
     if (m.media) {
       var key = k + ':' + m.id, mm = m.media.mime || '';
-      md = /^image\//.test(mm)
+      md = /^audio\//.test(mm)
+        ? '<div class="cm-au" data-mk="' + k + '" data-aid="' + esc(m.id) + '"><button type="button" class="cm-pl" aria-label="تشغيل">' + IC.pl + '</button><span class="cm-wv"><i></i></span><small class="num">' + dur(m.media.dur) + '</small></div>'
+        : /^image\//.test(mm)
         ? '<button type="button" class="cm-img" data-mk="' + k + '" data-mid="' + esc(m.id) + '" aria-label="عرض الصورة">' + (URLS[key] ? '<img src="' + URLS[key] + '" alt="">' : '<span class="cm-ph"><span class="spin"></span></span>') + '</button>'
         : '<button type="button" class="cm-fi" data-mk="' + k + '" data-mid="' + esc(m.id) + '"><span class="cm-fic">' + fic(mm) + '</span><span class="cm-fn"><b>' + esc(m.media.name) + '</b><small>' + typ(mm) + ' · ' + sz(m.media.size) + '</small></span></button>';
     } else if (m.wait && m.fname) md = '<span class="cm-fi"><span class="cm-fic">' + fic(m.fmime) + '</span><span class="cm-fn"><b>' + esc(m.fname) + '</b><small>جارٍ الرفع…</small></span></span>';
@@ -2460,6 +2466,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       if (!Q.some(function (x) { return x.k === k && x.id === id; })) Q.push({ k: k, id: id, stick: stick });
     });
     pump();
+    try { auPaint(); } catch (e) {}
   };
   /* رسائل المراسلة مع الفروع بنفس العرض */
   function chatDraw2(t) {
@@ -2561,21 +2568,115 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   }
   function ensure() {
     var c = $('#chat'); if (!c) return;
-    var k = convKey(); if (k !== ST.key) { ST.key = k; ST.file = null; ST.edit = null; }
+    var k = convKey(); if (k !== ST.key) { ST.key = k; ST.file = null; ST.edit = null; REC && recEnd(); }
     var f = c.querySelector('.chat-f'); if (!f || f.querySelector('#chA')) return;
     f.insertAdjacentHTML('afterbegin', '<button type="button" id="chA" aria-label="إرفاق صورة أو ملف" title="إرفاق صورة أو فيديو أو ملف">' + IC.clip + '</button><input type="file" id="chAF" hidden accept="' + ACCEPT + '">');
+    var sb = f.querySelector('#chS'); sb && sb.insertAdjacentHTML('beforebegin', '<button type="button" id="chM" aria-label="تسجيل رسالة صوتية" title="تسجيل رسالة صوتية">' + IC.mic + '</button>');
     $('#chA').onclick = function () { $('#chAF').click(); };
     $('#chAF').onchange = function () { pick(this); };
   }
   function hook() {
     if (typeof window.chatDraw !== 'function' || !window.dmApi) return false;
     if (!window.chatDraw._m) { window.chatDraw = chatDraw2; chatDraw2._m = 1; }
-    var cc = window.chatClose; if (cc && !cc._m) { window.chatClose = function () { clearEdit(); clearFile(); ST.key = ''; return cc.apply(this, arguments); }; window.chatClose._m = 1; }
+    var cc = window.chatClose; if (cc && !cc._m) { window.chatClose = function () { clearEdit(); clearFile(); REC && recEnd(); AU.el && AU.el.pause(); ST.key = ''; return cc.apply(this, arguments); }; window.chatClose._m = 1; }
     return true;
   }
+  /* ---------- تشغيل الرسائل الصوتية داخل المحادثة ---------- */
+  var AU = { el: null, k: '', id: '' }, MAXREC = 180, REC = null;
+  function clk(n) { n = Math.max(0, Math.floor(Number(n) || 0)); return Math.floor(n / 60) + ':' + ('0' + n % 60).slice(-2); }
+  function auNodes(k, id) { return document.querySelectorAll('.cm-au[data-mk="' + k + '"][data-aid="' + id + '"]'); }
+  function auPaint() {
+    document.querySelectorAll('.cm-au.on').forEach(function (n) { if (n.dataset.aid !== AU.id || n.dataset.mk !== AU.k) { n.classList.remove('on'); n.querySelector('.cm-pl').innerHTML = IC.pl; n.querySelector('.cm-wv i').style.width = '0'; } });
+    if (!AU.id) return;
+    var a = AU.el, play = !!(a && !a.paused), d = a && isFinite(a.duration) ? a.duration : 0, p = d ? Math.min(1, a.currentTime / d) : 0;
+    auNodes(AU.k, AU.id).forEach(function (n) {
+      n.classList.toggle('on', play || p > 0);
+      n.querySelector('.cm-pl').innerHTML = AU.wait ? '<span class="spin"></span>' : play ? IC.pa : IC.pl;
+      n.querySelector('.cm-wv i').style.width = (p * 100) + '%';
+      if (d && (play || p > 0)) n.querySelector('small').textContent = clk(play ? d - a.currentTime : d);
+    });
+  }
+  async function auToggle(k, id) {
+    if (AU.el && AU.k === k && AU.id === id) { AU.el.paused ? AU.el.play().catch(function () {}) : AU.el.pause(); return; }
+    if (AU.el) { try { AU.el.pause(); } catch (e) {} AU.el = null; }
+    AU.k = k; AU.id = id; AU.wait = true; auPaint();
+    try {
+      var u = await getUrl(k, id); if (AU.id !== id || AU.k !== k) return;
+      var a = new Audio(u); AU.el = a; AU.wait = false;
+      a.ontimeupdate = a.onplay = a.onpause = a.onloadedmetadata = auPaint;
+      a.onended = function () { a.currentTime = 0; auPaint(); };
+      await a.play();
+    } catch (e) { AU.wait = false; AU.id = ''; auPaint(); toast(e && e.message ? e.message : 'تعذّر تشغيل التسجيل.', true); }
+    AU.wait = false; auPaint();
+  }
+  function auSeek(n, x) {
+    if (!AU.el || n.dataset.aid !== AU.id || !isFinite(AU.el.duration)) return;
+    var r = n.querySelector('.cm-wv').getBoundingClientRect(), f = Math.min(1, Math.max(0, (r.right - x) / r.width));
+    AU.el.currentTime = f * AU.el.duration; auPaint();
+  }
+  /* ---------- تسجيل رسالة صوتية (WAV أحادي 16 كيلوهرتز: يعمل على كل الأجهزة) ---------- */
+  function wav(chunks, rate) {
+    var total = 0; chunks.forEach(function (c) { total += c.length; });
+    var out = 16000, ratio = rate / out, len = Math.floor(total / ratio), buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+    var all = new Float32Array(total), o = 0; chunks.forEach(function (c) { all.set(c, o); o += c.length; });
+    var w = function (p, s) { for (var i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, out, true); v.setUint32(28, out * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, len * 2, true);
+    var peak = 0; for (var j = 0; j < total; j++) { var q = Math.abs(all[j]); q > peak && (peak = q); }
+    var g = peak > 0 && peak < .5 ? Math.min(4, .9 / peak) : 1;
+    for (var i = 0; i < len; i++) {
+      var a = Math.floor(i * ratio), b = Math.min(total, Math.floor((i + 1) * ratio)), sum = 0;
+      for (var k = a; k < b; k++) sum += all[k];
+      var sm = Math.max(-1, Math.min(1, (b > a ? sum / (b - a) : 0) * g));
+      v.setInt16(44 + i * 2, sm < 0 ? sm * 0x8000 : sm * 0x7fff, true);
+    }
+    return buf;
+  }
+  function recEnd() {
+    var r = REC; if (!r) return null; REC = null;
+    clearInterval(r.timer);
+    try { r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    try { r.pr.disconnect(); r.src.disconnect(); r.ctx.close(); } catch (e) {}
+    var b = $('#chRec'); b && b.remove(); var m = $('#chM'); m && m.classList.remove('on');
+    return r;
+  }
+  async function recStart() {
+    if (REC) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('التسجيل الصوتي يحتاج تحديث التطبيق على هذا الجهاز.', true);
+    clearEdit(); clearFile();
+    var stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { return toast(/NotAllowed|Permission|Security|denied/i.test((e && e.name) + ' ' + (e && e.message)) ? 'اسمح للتطبيق باستخدام المايكروفون من إعدادات الجهاز، ثم حاول مرة أخرى.' : /NotFound|DevicesNotFound/i.test(e && e.name) ? 'لا يوجد مايكروفون متصل بهذا الجهاز.' : 'تعذّر تشغيل المايكروفون.', true); }
+    var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC(), src = ctx.createMediaStreamSource(stream), pr = ctx.createScriptProcessor(4096, 1, 1);
+    REC = { stream: stream, ctx: ctx, src: src, pr: pr, chunks: [], n: 0, rate: ctx.sampleRate, t0: Date.now(), timer: null };
+    var rr = REC;
+    pr.onaudioprocess = function (ev) { if (REC !== rr) return; var d = ev.inputBuffer.getChannelData(0); rr.chunks.push(new Float32Array(d)); rr.n += d.length; };
+    src.connect(pr); pr.connect(ctx.destination);
+    try { await ctx.resume(); } catch (e) {}
+    var b = bar('<span class="rec-dot"></span><b class="num" id="recT">0:00</b><small>جارٍ التسجيل — اضغط «إرسال» عند الانتهاء</small><button type="button" id="recX" aria-label="إلغاء التسجيل">' + IC.x + '</button>', 'chRec');
+    b && ($('#recX').onclick = function () { recEnd(); });
+    var m = $('#chM'); m && m.classList.add('on');
+    rr.timer = setInterval(function () {
+      var sec = (Date.now() - rr.t0) / 1000, t = $('#recT'); t && (t.textContent = clk(sec));
+      if (sec >= MAXREC) { toast('وصلت للحد الأقصى للتسجيل (3 دقائق) — أُرسل التسجيل.'); recStop(); }
+    }, 250);
+  }
+  function recStop() {
+    var r = recEnd(); if (!r) return;
+    var secs = r.n / r.rate;
+    if (secs < 1) return toast('التسجيل قصير جداً — اضغط المايكروفون وتكلم ثم اضغط «إرسال».', true);
+    var buf = wav(r.chunks, r.rate);
+    ST.file = { name: 'رسالة صوتية.wav', mime: 'audio/wav', data: b64(buf), size: buf.byteLength, dur: Math.round(secs) };
+    doFile();
+  }
+  window.msgRec = { start: recStart, stop: recStop, cancel: recEnd, on: function () { return !!REC; } };
   document.addEventListener('click', function (ev) {
     var t = ev.target;
+    if (t.closest && t.closest('#chS') && REC) { ev.preventDefault(); ev.stopImmediatePropagation(); recStop(); return; }
     if (t.closest && t.closest('#chS') && (ST.edit || ST.file)) { ev.preventDefault(); ev.stopImmediatePropagation(); ST.edit ? doEdit() : doFile(); return; }
+    if (t.closest && t.closest('#chM')) { ev.preventDefault(); REC ? recStop() : recStart(); return; }
+    var au = t.closest && t.closest('.cm-au');
+    if (au) { ev.preventDefault(); if (t.closest('.cm-wv')) auSeek(au, ev.clientX); else auToggle(au.dataset.mk, au.dataset.aid); return; }
     var mm = t.closest && t.closest('[data-mm]'); if (mm) { ev.preventDefault(); menu(mm.dataset.mk, mm.dataset.mm); return; }
     var md = t.closest && t.closest('.cm-img[data-mid],.cm-fi[data-mid]'); if (md && md.closest('#chat')) { ev.preventDefault(); openMedia(md.dataset.mk, md.dataset.mid); }
   }, true);

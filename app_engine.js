@@ -1593,7 +1593,7 @@ function dmSend(e, u, text, file) {
     write_('dms', { id: 'D-' + at.toString(36) + Math.random().toString(36).slice(2, 6), time: now_(), at: String(at), pair: dmPair_(me.username, p.username), fromUser: me.username, toUser: p.username, text: text, readAt: '', media: md ? JSON.stringify(md) : '', editedAt: '', deletedAt: '' }, null);
     try {
       let r = []; try { r = JSON.parse(c.get('evts') || '[]'); } catch (x) { r = []; }
-      r.push({ t: at, a: 'dm', k: 'رسالة خاصة', id: '@' + p.username, b: '', b2: '', x: (shownName_(usersMap_(), me.username, p) + ': ' + (text || ('📎 ' + (md ? md.name : '')))).slice(0, 110), by: me.username });
+      r.push({ t: at, a: 'dm', k: 'رسالة خاصة', id: '@' + p.username, b: '', b2: '', x: (shownName_(usersMap_(), me.username, p) + ': ' + (text || msgFtxt_(md))).slice(0, 110), by: me.username });
       r.length > 150 && (r = r.slice(-150));
       c.put('evts', JSON.stringify(r), 21600);
       c.put('crev', revNew_(), 21600);
@@ -1736,17 +1736,18 @@ const MSG_MIME = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.we
   });
 })();
 function msgMedia_(m) { if (!m || !m.media) return null; try { const x = JSON.parse(m.media); return x && x.id ? x : null; } catch (e) { return null; } }
+function msgFtxt_(md) { return !md ? '' : /^audio\//.test(md.mime) ? '🎤 رسالة صوتية' : /^image\//.test(md.mime) ? '📷 صورة' : /^video\//.test(md.mime) ? '🎬 فيديو' : '📎 ' + md.name; }
 function msgPreview_(m) {
   if (m.deletedAt) return 'حُذفت رسالة';
   const t = String(m.text || ''), md = msgMedia_(m);
-  return (t || (md ? '📎 ' + md.name : '')).slice(0, 80);
+  return (t || msgFtxt_(md)).slice(0, 80);
 }
 function msgDecor_(o, m) {
   if (!m) return o;
   if (m.deletedAt) { o.deleted = 1; o.text = ''; return o; }
   m.editedAt && (o.edited = 1);
   const md = msgMedia_(m);
-  md && (o.media = { name: md.name, mime: md.mime, size: md.size || 0 });
+  md && (o.media = { name: md.name, mime: md.mime, size: md.size || 0 }, md.dur && (o.media.dur = md.dur));
   return o;
 }
 function msgClean_(t) { return String(t || '').replace(/\r/g, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
@@ -1764,8 +1765,10 @@ function msgFileSave_(f) {
   let nm = String(f.name || '').replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
   nm || (nm = (/^image\//.test(mime) ? 'صورة' : /^video\//.test(mime) ? 'فيديو' : /^audio\//.test(mime) ? 'تسجيل صوتي' : 'ملف'));
   /\.[A-Za-z0-9]{2,5}$/.test(nm) || (nm += ext);
-  const id = TAMM.files.put(nm, mime, d);
-  return { id: id, name: nm, mime: mime, size: size };
+  const id = TAMM.files.put(nm, mime, d), dur = Math.max(0, Math.min(3600, Math.round(Number(f.dur) || 0)));
+  const o = { id: id, name: nm, mime: mime, size: size };
+  dur && /^(audio|video)\//.test(mime) && (o.dur = dur);
+  return o;
 }
 function msgRow_(me, kind, id) {
   const T = kind === 'd' ? 'dms' : 'messages', m = rows_(T).find(function (x) { return x.id === String(id || ''); });
@@ -1836,7 +1839,7 @@ API_FNS.msgFile = 1; API_FNS.msgEdit = 1; API_FNS.msgDelete = 1;
       const md = msgFileSave_(f), q = seqAlloc_('CSEQ', 'C-', 6, 'messages', 'id');
       const l = { id: q.next(), time: now_(), at: String(Date.now()), branch: o.branch, fromUser: r.username, fromSide: o.side, text: t, readAt: '', media: JSON.stringify(md), editedAt: '', deletedAt: '' };
       q.save(); write_('messages', l, null);
-      events_([{ action: o.side === 'b' ? 'رسالة من الفرع' : 'رسالة من المسؤول', username: r.username, _b: o.branch, _x: (o.side === 'b' ? o.branch : 'مسؤول التحويلات') + ': ' + (t ? t.slice(0, 60) : '📎 ' + md.name) }]);
+      events_([{ action: o.side === 'b' ? 'رسالة من الفرع' : 'رسالة من المسؤول', username: r.username, _b: o.branch, _x: (o.side === 'b' ? o.branch : 'مسؤول التحويلات') + ': ' + (t ? t.slice(0, 60) : msgFtxt_(md)) }]);
       return { id: l.id, at: Number(l.at) };
     });
     const u = G.chatGet(e, n, true); u.id = s.id; u.at = s.at; return u;
