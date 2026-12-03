@@ -1672,3 +1672,46 @@ API_FNS.bankIconSet = 1;
   const ps1 = G.publicSettings_;
   G.publicSettings_ = function () { const r = ps1.apply(this, arguments); try { r.bankIcons = { rj: TAMM.props.BANKICON_rj || '', lc: TAMM.props.BANKICON_lc || '' }; } catch (x) {} return r; };
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* ---------- ربط حوالة مسجلة (بدون طلب) بطلب قائم ----------
+   لإيصالات رُفعت قبل أن يُعرف المستفيد (مثل حوالات الراجحي الفورية التي يكون اسم المستفيد فيها داخل الملاحظات). */
+function notesName_(s) {
+  s = String(s || '').replace(/[‎‏‪-‮]/g, '');
+  const parts = s.split(/[\/|\\]+/).map(function (p) {
+    return p.replace(/[\d٠-٩]{6,}/g, ' ').replace(/[?؟:،,\-_*#]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }).filter(function (p) { return (p.match(/[؀-ۿA-Za-z]/g) || []).length >= 3; });
+  return parts.join(' ').slice(0, 150);
+}
+function linkMovement(e, mid, rid, force) {
+  const u = auth_(e, ['officer', 'admin']);
+  return withLock_(function () {
+    const m = rows_('movements').find(function (x) { return x.id === String(mid || ''); });
+    if (!m) throw new Error('الحوالة غير موجودة.');
+    if (m.requestId) throw new Error('الحوالة مرتبطة مسبقاً بالطلب ' + m.requestId + '.');
+    if ((m.side || 'out') === 'in' || m.toBranch) throw new Error('هذه الحوالة ليست سداداً لمورد.');
+    if (m.kind === BILL_KIND) throw new Error('هذه الحوالة مصنفة كسداد فاتورة — أعدها لحوالات الموردين أولاً.');
+    const T = rows_('transfers'), b = T.find(function (x) { return x.id === String(rid || ''); });
+    if (!b) throw new Error('الطلب غير موجود.');
+    if ([ST.NEW, ST.PROC].indexOf(b.status) < 0) throw new Error('الطلب ' + b.id + ' ليس بانتظار التحويل (حالته: ' + b.status + ').');
+    if (T.some(function (x) { return x.id !== b.id && x.movementId === m.id; })) throw new Error('الحوالة مرتبطة بطلب آخر.');
+    const V = rows_('vendors'), nm = String(m.toName || '').replace(/\?/g, '').trim() || notesName_(m.bankNotes);
+    if (!force) {
+      const w = rcIdCheck_(b, { toName: nm, toAccount: m.toAccount || '' }, V);
+      if (w) throw new Error(w);
+      if (Math.abs(Number(m.amount) - Number(b.amount)) > .005 && Math.abs(Number(m.amount) - net_(b)) > .005) throw new Error('مبلغ الحوالة لا يساوي مبلغ الطلب ' + b.id + '.');
+    }
+    const L = [];
+    if (m.fromBranch && m.fromBranch !== b.branch) L.push({ time: now_(), username: u.username, id: b.id, action: 'ملاحظة', details: 'حُوّل من حساب ' + m.fromBranch + ' بدلاً من ' + b.branch });
+    const vd = payFields_(u, b, { transferDate: m.date, bankRef: m.bankRef || m.id, paidAmount: r2_(Number(m.amount)), fileId: m.receiptId || '', fileName: m.receiptName || '', hash: m.receiptHash || '', movementId: m.id }, V, L);
+    m.requestId = b.id; m.kind = 'سداد مورد';
+    if (!String(m.toName || '').replace(/[?\s]/g, '')) m.toName = b.vendorName;
+    if (!m.fromBranch) m.fromBranch = b.branch;
+    write_('movements', m, m._r);
+    write_('transfers', b, b._r);
+    if (vd) write_('vendors', vd, vd._r);
+    L.push({ time: now_(), username: u.username, id: b.id, action: 'ربط حوالة بطلب', _b: b.branch, _x: b.vendorName + ' — ' + fmtAmt_(m.amount), details: m.id + ' ← ' + b.id + (force ? ' — اختيار يدوي' : ' — مطابقة المورد والمبلغ') });
+    logMany_(L);
+    return { ok: true, id: m.id, requestId: b.id, kind: m.kind, toName: m.toName };
+  });
+}
+API_FNS.linkMovement = 1;

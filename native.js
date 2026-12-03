@@ -2281,3 +2281,110 @@ if(on&&!bd){bd=document.createElement('div');bd.id='chatBd';bd.addEventListener(
 function go(){if(!q){q=1;requestAnimationFrame(sync)}}
 function start(){new MutationObserver(go).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});sync()}
 document.readyState==='loading'?document.addEventListener('DOMContentLoaded',start):start()})();
+
+/* ربط الإيصالات بالطلبات: إعادة المطابقة بعد قراءة الأسماء + ربط حوالات مسجلة بدون طلب */
+(function () {
+  function amtEq(a, t) { a = Number(a) || 0; return Math.abs(a - Number(t.amount)) < .01 || Math.abs(a - netOf(t)) < .01; }
+  window.rcRematch = function () {
+    try {
+      const used = new Set(S.rc.filter(r => r.requestId).map(r => r.requestId));
+      S.rc.forEach(r => {
+        if (r.result || r.status !== 'none' || !r.parsed || r.incoming) return;
+        const p = r.parsed;
+        if (!p.toName && p.notesAr) p.toName = notesNm(p.notesAr);
+        const m = matchReceipt(p), c = m.cands.find(o => !used.has(o.t.id));
+        if (!c) return;
+        used.add(c.t.id);
+        const ok = amtEq(r.amount, c.t);
+        r.requestId = c.t.id; r.force = !!c.weak;
+        r.why = c.why.concat(ok ? [] : ['المبلغ مختلف']);
+        r.status = c.s >= 8 && ok ? 'ok' : 'check'; r.include = r.status === 'ok';
+      });
+    } catch (e) {}
+  };
+  function mvName(m) { return (cleanAr(m.toName || '').replace(/\?/g, '').trim()) || notesNm(m.bankNotes); }
+  function linkable(m) { return m && !m.requestId && (m.side || 'out') !== 'in' && !m.toBranch && m.kind !== mvBill() && m.kind !== 'تحويل بين الفروع' && m.kind !== 'إيداع وارد'; }
+  /* المرشحون لحوالة: نفس المبلغ وبانتظار التحويل؛ قوي إذا طابق اسم المورد، ضعيف إذا لم يُقرأ الاسم وكان الفرع نفسه */
+  function mvCands(m) {
+    const nm = mvName(m), cn = coreName(nm), nv = nm ? vendorByName(nm) : null, out = [];
+    (S.data || []).forEach(t => {
+      if (!isPending(t) || t.shareOnly || !amtEq(m.amount, t)) return;
+      const p = coreName(t.vendorName);
+      const hit = !!(p.length >= 4 && cn.length >= 4 && (p.includes(cn) || cn.includes(p)) || nv && nv.key && nv.key === t.vendorKey);
+      if (hit) out.push({ t, strong: true });
+      else if (cn.length < 4 && (!m.fromBranch || m.fromBranch === t.branch)) out.push({ t, strong: false });
+    });
+    const st = out.filter(c => c.strong);
+    return st.length ? st : out;
+  }
+  function autoList(list) {
+    const used = new Set(), res = [];
+    list.filter(linkable).forEach(m => {
+      const c = mvCands(m).filter(x => !used.has(x.t.id));
+      if (c.length === 1) { used.add(c[0].t.id); res.push({ m, c: c[0] }); }
+    });
+    return res;
+  }
+  async function doLink(m, t, force) {
+    const r = await call('linkMovement', S.token, m.id, t.id, !!force);
+    m.requestId = r.requestId; m.kind = r.kind; m.toName = r.toName;
+    return r;
+  }
+  async function afterLink(n) {
+    toast(n === 1 ? 'تم ربط الحوالة بالطلب وتسجيله كمحوَّل' : 'تم ربط ' + n + ' حوالة بطلباتها');
+    try { await loadData(true); } catch (e) {}
+    try { drawMoves(); } catch (e) {}
+  }
+  function row(m, t, strong, i) {
+    return '<label class="lk-row"><input type="checkbox" data-lk="' + i + '" checked><span class="lk-t"><b>' + esc(t.vendorName) + '</b><span class="off"> · ' + esc(t.id) + ' · ' + esc(t.branch) + '</span><br><span class="mono off">' + esc(m.id) + ' · ' + esc(m.date) + '</span> — <b class="num">' + money(m.amount) + '</b>' + (strong ? '' : ' <span class="tag warn">مطابقة بالمبلغ والفرع فقط — تأكد</span>') + '</span></label>';
+  }
+  function bulkModal(items) {
+    openModal('<div class="sh-head"><div><h3>ربط الحوالات بطلباتها</h3><div class="m">حوالات مسجلة بدون طلب، ووجد النظام طلبها بانتظار التحويل</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div><div class="sh-body"><div class="lk-list">' +
+      items.map((x, i) => row(x.m, x.c.t, x.c.strong, i)).join('') + '</div><div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" id="lkGo" type="button">ربط المحدد</button><button class="btn ghost" data-close type="button">إلغاء</button></div></div>', true);
+    $('#lkGo').onclick = async () => {
+      const b = $('#lkGo'), pick = items.filter((x, i) => { const c = document.querySelector('[data-lk="' + i + '"]'); return c && c.checked; });
+      if (!pick.length) return closeModal();
+      b.disabled = true; let n = 0; const err = [];
+      for (const x of pick) { b.textContent = 'جارٍ الربط ' + (n + err.length + 1) + ' / ' + pick.length; try { await doLink(x.m, x.c.t, true); n++; } catch (e) { err.push(x.m.id + ': ' + e.message); } }
+      closeModal(); if (err.length) toast(err.join(' | '), true); if (n) afterLink(n); else drawMoves();
+    };
+  }
+  function pickModal(m) {
+    const c = mvCands(m), pend = (S.data || []).filter(t => isPending(t) && !t.shareOnly && !c.some(x => x.t.id === t.id) && (!m.fromBranch || t.branch === m.fromBranch)).slice(0, 60);
+    const opt = t => '<option value="' + esc(t.id) + '">' + esc(t.id + ' — ' + t.vendorName + ' — ' + money(netOf(t))) + '</option>';
+    openModal('<div class="sh-head"><div><h3>ربط الحوالة ' + esc(m.id) + ' بطلب</h3><div class="m">' + esc(mvName(m) || 'المستفيد غير مقروء') + ' — ' + money(m.amount) + ' — ' + esc(m.date) + '</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div><div class="sh-body">' +
+      (c.length ? '' : '<div class="note warn" style="margin-bottom:10px">لا يوجد طلب بانتظار التحويل بنفس المبلغ — تأكد قبل الربط.</div>') +
+      '<label class="k" for="lkSel">الطلب</label><select class="field" id="lkSel">' + (c.length ? '<optgroup label="بنفس المبلغ">' + c.map(x => opt(x.t)).join('') + '</optgroup>' : '') + (pend.length ? '<optgroup label="طلبات أخرى للفرع">' + pend.map(opt).join('') + '</optgroup>' : '') + '</select>' +
+      '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" id="lkOne" type="button">ربط وتسجيل كمحوَّل</button><button class="btn ghost" data-close type="button">إلغاء</button></div></div>', true);
+    $('#lkOne').onclick = async () => {
+      const id = $('#lkSel').value, t = (S.data || []).find(x => x.id === id); if (!t) return;
+      const b = $('#lkOne'); b.disabled = true; b.textContent = 'جارٍ الربط…';
+      try { await doLink(m, t, true); closeModal(); afterLink(1); } catch (e) { b.disabled = false; b.textContent = 'ربط وتسجيل كمحوَّل'; toast(e.message, true); }
+    };
+  }
+  function decorate() {
+    const box = $('#mList'); if (!box || !isOfficer() || !S.mv) return;
+    const list = S.mv.list || [], byId = {}; list.forEach(m => byId[m.id] = m);
+    const ths = Array.from(box.querySelectorAll('thead th')).map(h => h.textContent.trim()), ri = ths.indexOf('الطلب');
+    box.querySelectorAll('tbody tr').forEach(tr => {
+      const idc = tr.querySelector('td.mono'), m = idc && byId[idc.textContent.trim()];
+      if (!linkable(m) || ri < 0) return;
+      const td = tr.children[ri]; if (!td || td.querySelector('[data-lkm]')) return;
+      const c = mvCands(m);
+      td.innerHTML = '<button class="btn ' + (c.length ? 'primary' : 'ghost') + ' sm" data-lkm="' + esc(m.id) + '" type="button">' + (c.length === 1 ? 'ربط بـ ' + esc(c[0].t.id) : 'ربط بطلب') + '</button>';
+    });
+    box.querySelectorAll('[data-lkm]').forEach(b => b.onclick = () => { const m = byId[b.dataset.lkm]; m && pickModal(m); });
+    const auto = autoList(list);
+    if (auto.length && !$('#lkBar')) {
+      box.insertAdjacentHTML('afterbegin', '<div class="note info" id="lkBar" style="margin:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>' + auto.length + ' حوالة مسجلة بدون طلب ووجدنا طلبها بانتظار التحويل.</span><button class="btn primary sm" id="lkAll" type="button">مراجعة وربط</button></div>');
+      $('#lkAll').onclick = () => bulkModal(autoList(S.mv.list || []));
+    }
+  }
+  function hook() {
+    if (typeof window.drawMoves !== 'function' || window.drawMoves._lk) return !!(window.drawMoves && window.drawMoves._lk);
+    const o = window.drawMoves;
+    window.drawMoves = function () { const r = o.apply(this, arguments); try { decorate(); } catch (e) {} return r; };
+    window.drawMoves._lk = 1; return true;
+  }
+  if (!hook()) { const iv = setInterval(() => { if (hook()) clearInterval(iv); }, 500); }
+})();
