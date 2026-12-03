@@ -2722,7 +2722,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var D = IB.dirs || [], miss = D.filter(function (d) { return !d.exists; }).length, subs = D.reduce(function (a, d) { return a + (d.exists ? d.subs || 0 : 0); }, 0);
     if (!D.length) {
       host.className = 'ib-bar off';
-      host.innerHTML = '<div class="ib-top"><span class="ib-ic">' + FOLD + '</span><span class="ib-tx"><b>السحب التلقائي من مجلدات هذا الكمبيوتر</b><small>اختر المجلد الذي تحفظ فيه إيصالات الراجحي — أو المجلد الرئيسي الذي فيه مجلد لكل فرع — وأي إيصال جديد يُحفظ فيها يُسحب هنا ويُطابق تلقائياً.</small></span><button class="btn primary sm" id="ibPick" type="button">اختيار مجلد</button></div>';
+      host.innerHTML = '<div class="ib-top"><span class="ib-ic">' + FOLD + '</span><span class="ib-tx"><b>السحب التلقائي من مجلدات هذا الكمبيوتر</b><small>اختر المجلد الذي تحفظ فيه إيصالات الراجحي — أو المجلد الرئيسي الذي فيه مجلد لكل فرع. الإيصالات السابقة فيه لا تُسحب، وكل إيصال جديد يُحفظ بعدها يُسحب هنا ويُطابق تلقائياً.</small></span><button class="btn primary sm" id="ibPick" type="button">اختيار مجلد</button></div>';
     } else {
       host.className = 'ib-bar on' + (miss === D.length ? ' warn' : '');
       var cw = function (n, one, two, few, many) { return n === 1 ? one : n === 2 ? two : n + (n <= 10 ? few : many); };
@@ -2732,7 +2732,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         '<label class="ib-sw" title="الإيصالات المطابقة للطلب (المورد والمبلغ والفرع) تُسجّل وتوزّع على الفروع بدون ضغط «اعتماد»"><input type="checkbox" id="ibAuto"' + (auto() ? ' checked' : '') + '><span>اعتماد المطابق تلقائياً</span></label>' +
         '<button class="btn ghost sm" id="ibList" type="button">المجلدات ' + (IB.open ? '▴' : '▾') + '</button><button class="btn primary sm" id="ibPick" type="button">+ إضافة مجلد</button></div>' +
         (IB.open ? '<div class="ib-list">' + D.map(function (d, i) { return '<div class="ib-row' + (d.exists ? '' : ' miss') + '"><span class="ib-p" dir="ltr" title="' + e2(d.path) + '">' + e2(d.path) + '</span><small>' + (d.exists ? (d.subs ? 'ومجلداته الفرعية (' + d.subs + ')' : '') : 'غير موجود') + '</small><button type="button" class="ib-x" data-ibx="' + i + '" aria-label="إزالة المجلد">×</button></div>'; }).join('') +
-          '<div class="ib-note">كل مجلد يُسحب منه ومن المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع). بعد التسجيل ينتقل الإيصال إلى مجلد «تم الرفع» داخل مجلده.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
+          '<div class="ib-note">يُسحب فقط ما يُحفظ بعد إضافة المجلد — الإيصالات السابقة فيه تبقى كما هي. يشمل المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع)، وبعد التسجيل ينتقل الإيصال إلى «تم الرفع» داخل مجلده.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
       $('#ibAuto').onchange = function () { try { localStorage.setItem(AUTO_K, this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? 'الإيصالات المطابقة تُسجّل تلقائياً' : 'الإيصالات تُسحب وتنتظر ضغطك «اعتماد وتسجيل»'); };
       $('#ibList').onclick = function () { IB.open = !IB.open; paint(); };
       host.querySelectorAll('[data-ibx]').forEach(function (b) { b.onclick = async function () { var d = D[Number(b.dataset.ibx)]; if (!d) return; try { await nat('inboxRemove', d.path); } catch (e) {} await status(); toast('أُزيل المجلد من السحب التلقائي'); }; });
@@ -2740,7 +2740,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     }
     $('#ibPick').onclick = async function () {
       var b = this; busy(b, true, '…');
-      try { var r = await nat('inboxPick'); if (r && r.error) toast(r.error, true); else if (r && !r.cancel) toast('أُضيف المجلد — يُسحب منه ومن مجلداته الفرعية تلقائياً'); } catch (e) { toast('تعذّر فتح اختيار المجلد.', true); }
+      try { var r = await nat('inboxPick'); if (r && r.error) toast(r.error, true); else if (r && !r.cancel) toast('أُضيف المجلد' + (r.skipped ? ' — تُرك ' + r.skipped + ' إيصال سابق فيه، ويُسحب فقط ما يُحفظ من الآن' : ' — يُسحب منه كل إيصال يُحفظ من الآن')); } catch (e) { toast('تعذّر فتح اختيار المجلد.', true); }
       busy(b, false); await status(); IB.on && tick();
     };
   }
