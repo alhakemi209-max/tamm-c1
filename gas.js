@@ -209,7 +209,7 @@
   function na() { throw new Error(NA); }
   var trig = { timeBased: function () { return trig; }, everyMinutes: function () { return trig; }, everyDays: function () { return trig; }, everyHours: function () { return trig; }, atHour: function () { return trig; }, inTimezone: function () { return trig; }, create: function () { return trig; } };
   G.ScriptApp = {
-    getScriptId: function () { return TAMM.scope; },
+    getScriptId: function () { return TAMM.licScope || TAMM.scope; },
     getService: function () { return { getUrl: function () { return ''; } }; },
     getProjectTriggers: function () { return []; },
     newTrigger: function () { return trig; },
@@ -429,7 +429,7 @@
       app = fb.initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, storageBucket: cfg.storageBucket, messagingSenderId: cfg.messagingSenderId, appId: cfg.appId });
       db = fb.firestore(app); FV = fb.firestore.FieldValue;
       try { db.settings({ cacheSizeBytes: fb.firestore.CACHE_SIZE_UNLIMITED, ignoreUndefinedProperties: true, merge: true }); } catch (e) {}
-      root = db.collection('tamm').doc('main');
+      root = db.collection('tamm').doc(cfg.root || 'main');
       /* بعد الرجوع من الخلفية (خصوصاً الآيفون) قد يبقى اتصال المزامنة معلّقاً بصمت: نعيد فتحه */
       if (!TAMM._resumeHook && G.document && db.disableNetwork) {
         TAMM._resumeHook = 1;
@@ -512,7 +512,7 @@
       });
     };
     this.load = function () {
-      var syncedKey = 'tamm_synced_' + cfg.projectId, synced = lsGet(syncedKey, {}), firsts = [];
+      var syncedKey = 'tamm_synced_' + cfg.projectId + (cfg.root && cfg.root !== 'main' ? '~' + cfg.root : ''), synced = lsGet(syncedKey, {}), firsts = [];
       var EMPTY = { forEach: function () {} }, slowRead = false;
       step('local-read');
       var reads = cols.map(function (c) {
@@ -754,10 +754,10 @@
     function save() {
       var out = { t: {}, props: TAMM.props, live: TAMM.live, seq: seq };
       cols.forEach(function (c) { if (c !== 'props' && c !== 'live') out.t[c] = TAMM.list(c); });
-      kset('db', JSON.stringify(out));
+      kset('db' + (TAMM.ent ? '~' + TAMM.ent : ''), JSON.stringify(out));
     }
     this.init = function () {
-      return open().then(function (d) { idb = d; return kget('db'); }).then(function (raw) {
+      return open().then(function (d) { idb = d; return kget('db' + (TAMM.ent ? '~' + TAMM.ent : '')); }).then(function (raw) {
         if (!raw) return;
         var o = JSON.parse(raw);
         Object.keys(o.t || {}).forEach(function (c) { o.t[c].forEach(function (r) { TAMM.applyRemote(c, r.id, r); }); });

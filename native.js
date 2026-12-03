@@ -1,3 +1,6 @@
+/* الكيان الحالي على هذا الجهاز (شركة مستقلة) — مفتاح يميّز المحفوظات المحلية لكل كيان */
+window.tammEnt = function () { try { var v = JSON.parse(localStorage.getItem('tamm_ent') || '""'); return String(v || '').toLowerCase().replace(/[^a-z0-9]/g, ''); } catch (e) { return ''; } };
+window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
 /* تم للتحويلات — ربط الواجهة بمحرك التطبيق وبوظائف الجهاز */
 (function () {
   'use strict';
@@ -1057,7 +1060,7 @@
   var MAX = 60, BELL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
   var VLBL = { requests: 'الطلبات', moves: 'الحوالات', bills: 'سداد الفواتير' };
   function U() { try { return S && S.user ? S.user.username : ''; } catch (e) { return ''; } }
-  function key() { return 'tamm_ntf_' + U(); }
+  function key() { return 'tamm_ntf_' + (window.tammEntK ? tammEntK() : '') + U(); }
   function load() { try { var o = JSON.parse(localStorage.getItem(key()) || 'null'); return o && Array.isArray(o.items) ? o : { items: [], at: 0 }; } catch (e) { return { items: [], at: 0 }; } }
   function save(o) { try { localStorage.setItem(key(), JSON.stringify(o)); } catch (e) {} }
   function has(v) { try { return navItems().some(function (r) { return r[0] === v; }); } catch (e) { return false; } }
@@ -1541,6 +1544,8 @@
   var SET_OPEN = {}, SET_META = [
     ['users', /^$/, 'المستخدمون والصلاحيات', 'إضافة المستخدمين وتحديد صلاحياتهم وفروعهم', 'users'],
     ['branches', /^الفروع/, 'الفروع', 'إضافة الفروع وحساباتها البنكية وصورها', 'building'],
+    ['ents', /^الكيانات/, 'الشركات والكيانات', 'شركة ثانية بحسابات ومستخدمين مستقلين، ومسؤول تحويلات مشترك', 'building'],
+    ['bankic', /^أيقونات البنوك/, 'أيقونات البنوك', 'شعار الراجحي والبنوك المحلية على بطاقات الحوالات', 'building'],
     ['controls', /^الضوابط/, 'الضوابط والحماية', 'حد الاعتماد، إقفال الشهر، الفاتورة الإلزامية، الأجهزة، القفل التلقائي', 'key'],
     ['general', /^الإعدادات العامة/, 'الإعدادات العامة', 'اسم الشركة، مدد التحويل، المجموعات، واتساب', 'sliders'],
     ['plan', /^التنبيهات والمخطط/, 'التنبيهات والمخطط المالي', '', 'calendar'],
@@ -1830,7 +1835,7 @@
     f && f.parentNode ? f.parentNode.insertBefore(el, f) : body.insertBefore(el, body.firstChild);
   }
   var remT = 0;
-  function remTick() { clearTimeout(remT); remT = setTimeout(function () { try { remRows(); remBar(); avPaint(); } catch (e) {} }, 120); }
+  function remTick() { clearTimeout(remT); remT = setTimeout(function () { try { homeHead(); remRows(); remBar(); avPaint(); } catch (e) {} }, 60); }
 
   /* ---------- الصورة الشخصية ---------- */
   var AV = {}, AVt = 0, AVdet = '';
@@ -2025,6 +2030,150 @@
     else if (!news.length && DM.un > prev && (DM.mode !== 'd')) dmToast({});
     chatBadge();
   }
+
+  /* ---------- الكيانات: شركات مستقلة على النظام نفسه ---------- */
+  var ENT_IC = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/></svg>';
+  function lsJ(k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+  function lsW(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function entKnown() { var l = lsJ('tamm_ents', []); return Array.isArray(l) ? l.filter(function (x) { return x && typeof x.id === 'string'; }) : []; }
+  function entRemember(id, name, user) {
+    var l = entKnown(), it = l.find(function (x) { return x.id === id; });
+    if (!it) { it = { id: id, name: name || (id ? 'شركة ' + id.toUpperCase() : 'الشركة الرئيسية'), users: [] }; l.push(it); }
+    if (name) it.name = name;
+    it.users = Array.isArray(it.users) ? it.users : [];
+    if (user && it.users.indexOf(user) < 0) it.users.push(user);
+    lsW('tamm_ents', l);
+  }
+  function entMine() {
+    var cur = tammEnt(), u = '', ad = false; try { u = S.user.username; ad = R() === 'admin'; } catch (e) {}
+    return entKnown().filter(function (x) { return x.id !== cur && (ad || (x.users || []).indexOf(u) >= 0); });
+  }
+  function entCurName() { var c = tammEnt(), it = entKnown().find(function (x) { return x.id === c; }); try { if (S.settings && S.settings.companyName) return S.settings.companyName; } catch (e) {} return it ? it.name : ''; }
+  function entGo(id) {
+    id = String(id || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    var cur = tammEnt(); if (id === cur) { closeModal(); return; }
+    entRemember(cur, entCurName());
+    entRemember(id, '');
+    /* الجلسة تُستعاد فقط لنفس الشخص المسجّل الآن — من شاشة الدخول لا تُستعاد أي جلسة */
+    var tok = lsJ('tamm_ent_tok', {}) || {}, TKN = 'vendor_transfers_token', me = '';
+    try { me = S.user && S.token ? S.user.username : ''; } catch (e) {}
+    try {
+      if (me) tok[cur] = { t: localStorage.getItem(TKN) || '', u: me }; else delete tok[cur];
+      var sv = tok[id], nt = me && sv && sv.u === me ? sv.t : '';
+      nt ? localStorage.setItem(TKN, nt) : localStorage.removeItem(TKN);
+    } catch (e) {}
+    lsW('tamm_ent_tok', tok); lsW('tamm_ent', id);
+    try { document.body.insertAdjacentHTML('beforeend', '<div class="ent-wait"><span class="spin"></span><b>جارٍ فتح الشركة…</b></div>'); } catch (e) {}
+    setTimeout(function () { location.reload(); }, 150);
+  }
+  window.tammEntGo = entGo;
+  function entModal() {
+    var cur = tammEnt(), inApp = false; try { inApp = !!S.user; } catch (e) {}
+    var L = inApp ? [{ id: cur, name: entCurName() || 'الشركة الحالية' }].concat(entMine()) : entKnown();
+    if (!L.some(function (x) { return x.id === cur; })) L.unshift({ id: cur, name: entCurName() || 'الشركة الحالية' });
+    openModal('<div class="sh-head"><div><h3>التبديل بين الشركات</h3><div class="m">كل شركة لها حساباتها ومستخدموها، وتحتاج حساباً فيها</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body"><div class="ent-list">' + L.map(function (x) {
+        return '<button type="button" class="ent-it' + (x.id === cur ? ' on' : '') + '" data-ent="' + e2(x.id) + '"><span class="ent-ic">' + e2(String(x.name || '؟').trim().charAt(0)) + '</span><span class="ent-tx"><b>' + e2(x.name) + '</b><small>' + (x.id === cur ? 'مفتوحة الآن' : x.id ? 'كود ' + e2(x.id.toUpperCase()) : 'الشركة الرئيسية') + '</small></span>' + (x.id === cur ? '<span class="ent-ok">✓</span>' : '<span class="ent-go">فتح ‹</span>') + '</button>';
+      }).join('') + '</div>' +
+      '<details class="pro-det"><summary>فتح شركة أخرى بالكود</summary><div class="pro-in"><input class="field num" id="entCode" maxlength="6" placeholder="كود من 6 خانات" dir="ltr" style="text-transform:uppercase"><button class="btn primary" id="entCodeGo" type="button">فتح</button></div><div class="hint">الكود يعطيك إياه مدير النظام.</div></details>' +
+      '<div class="acts"><button class="btn ghost" data-close type="button">إغلاق</button></div></div>', true);
+    document.querySelectorAll('#sheet [data-ent]').forEach(function (b) { b.onclick = function () { entGo(b.dataset.ent); }; });
+    $('#entCodeGo').onclick = function () { var v = String($('#entCode').value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''); if (v.length !== 6) return toast('الكود 6 خانات', true); entGo(v); };
+  }
+  window.tammEntModal = entModal;
+  function entHeader() {
+    var many = entMine().length > 0;
+    var b = $('#btnEnt');
+    if (!many) { b && b.remove(); return; }
+    if (!b) {
+      var pw = $('#btnNtf') || $('#btnPw'); if (!pw) return;
+      pw.insertAdjacentHTML('beforebegin', '<button class="ibtn" id="btnEnt" type="button" title="التبديل بين الشركات" aria-label="التبديل بين الشركات">' + ENT_IC + '<span class="lb">الشركات</span></button>');
+      b = $('#btnEnt'); b.onclick = entModal;
+    }
+  }
+  async function entCard() {
+    var v = $('#view'); try { if (!v || S.view !== 'settings' || R() !== 'admin' || $('#entCard')) return; } catch (e) { return; }
+    v.insertAdjacentHTML('beforeend', '<div class="card" id="entCard"><h3 class="sec-t">الكيانات والشركات الأخرى</h3><div class="hint">جارٍ التحميل…</div></div>');
+    var info; try { info = await call('entInfo', S.token); } catch (e) { return; }
+    var box = $('#entCard'); if (!box) return;
+    var body = '<p class="sec-s" style="margin-top:0">أنشئ شركة ثانية بحسابات ومستخدمين وفروع مستقلة تماماً — لا يراها مستخدمو هذه الشركة (لا المدير المالي ولا مدير الحسابات). من له حساب في الشركتين، مثل مسؤول التحويلات، يتنقل بينهما من زر «الشركات» أعلى الشاشة.</p>' +
+      (info.list.length ? '<div class="ent-list">' + info.list.map(function (x) { return '<div class="ent-it"><span class="ent-ic">' + e2(x.name.charAt(0)) + '</span><span class="ent-tx"><b>' + e2(x.name) + '</b><small>كود الدخول: <b class="mono">' + e2(x.id.toUpperCase()) + '</b> · أُنشئت ' + e2(String(x.at || '').slice(0, 10)) + '</small></span><button class="btn primary sm" type="button" data-eo="' + e2(x.id) + '">فتح</button></div>'; }).join('') + '</div>' : '') +
+      '<div class="pro-in" style="margin-top:12px"><input class="field" id="entNm" placeholder="اسم الشركة الجديدة، مثال: أسواق أمازون العربية"><button class="btn primary" id="entNew" type="button">إنشاء الشركة</button></div><div class="err" id="entE" hidden></div>' +
+      '<details class="pro-det"><summary>كيف أجهّزها؟</summary><ol class="ent-steps"><li>اضغط «إنشاء الشركة» ثم «فتح» — يُطلب منك إنشاء مدير النظام لها (يمكن بنفس اسم دخولك).</li><li>من إعداداتها أضف فروعها ومستخدميها: محاسب الفرع، ومسؤول التحويلات، ومديرها المالي إن وُجد.</li><li>على أجهزة الشركة الجديدة: من شاشة الدخول اضغط «الدخول إلى شركة أخرى بالكود» وأدخل الكود.</li><li>الترخيص وربط Google Drive والمساعد الذكي تُنسخ تلقائياً من هذه الشركة عند فتحها أول مرة من هذا الجهاز.</li></ol></details>';
+    box.classList.remove('set-sec'); box.innerHTML = '<h3 class="sec-t">الكيانات والشركات الأخرى</h3>' + body;
+    box.querySelectorAll('[data-eo]').forEach(function (b) { b.onclick = function () { var it = info.list.find(function (x) { return x.id === b.dataset.eo; }); it && entRemember(it.id, it.name); entGo(b.dataset.eo); }; });
+    $('#entNew').onclick = async function () {
+      var b = this, er = $('#entE'); er.hidden = true; busy(b, true);
+      try {
+        var r = await call('entCreate', S.token, $('#entNm').value);
+        lsW('tamm_ent_seed_' + r.id, r.seed); entRemember(tammEnt(), entCurName()); entRemember(r.id, r.name);
+        toast('أُنشئت «' + r.name + '» — كود الدخول ' + r.id.toUpperCase());
+        box.remove(); entCard(); entHeader();
+      } catch (e) { er.textContent = e.message; er.hidden = false; busy(b, false); }
+    };
+    try { setWrap(); } catch (e) {}
+  }
+
+  /* ---------- ترويسة شاشة الفروع (مسؤول التحويلات) ---------- */
+  var BANK_I = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>';
+  var STACK_I = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 9.5v5M17.5 9.5v5"/></svg>';
+  function bankImg(k) { try { var d = (S.settings.bankIcons || {})[k]; return d && /^data:image\//.test(d) ? '<img src="' + d + '" alt="">' : ''; } catch (e) { return ''; } }
+  function shrinkImg(file, size) {
+    return new Promise(function (ok, no) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () {
+        try {
+          var c = document.createElement('canvas'), k = Math.min(1, size / Math.max(im.naturalWidth, im.naturalHeight));
+          c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          var out = c.toDataURL('image/png'); if (out.length > 78000) out = c.toDataURL('image/jpeg', 0.85);
+          URL.revokeObjectURL(url); ok(out);
+        } catch (e) { URL.revokeObjectURL(url); no(e); }
+      };
+      im.onerror = function () { URL.revokeObjectURL(url); no(new Error('تعذّر قراءة الصورة — جرّب PNG أو JPG.')); };
+      im.src = url;
+    });
+  }
+  function bankIconCard() {
+    var v = $('#view'); try { if (!v || S.view !== 'settings' || R() !== 'admin' || $('#bkIcCard')) return; } catch (e) { return; }
+    var slot = function (k, lbl) { var im = bankImg(k); return '<div class="bk-slot"><span class="bk-prev">' + (im || BANK_I) + '</span><span class="ent-tx"><b>' + lbl + '</b><small>' + (im ? 'الصورة المرفوعة' : 'أيقونة افتراضية') + '</small></span><label class="btn primary sm">' + (im ? 'تغيير' : 'رفع صورة') + '<input type="file" accept="image/*" hidden data-bk="' + k + '"></label>' + (im ? '<button class="btn ghost sm" type="button" data-bkx="' + k + '">إزالة</button>' : '') + '</div>'; };
+    v.insertAdjacentHTML('beforeend', '<div class="card" id="bkIcCard"><h3 class="sec-t">أيقونات البنوك</h3><p class="sec-s" style="margin-top:0">ارفع صورة شعار كل بنك لتظهر على بطاقات الحوالات في شاشة الفروع. يُفضّل صورة مربعة بخلفية بيضاء أو شفافة.</p>' + slot('rj', 'حوالات الراجحي') + slot('lc', 'الحوالات المحلية') + '</div>');
+    var save = async function (k, d) {
+      try { await call('bankIconSet', S.token, k, d); S.settings.bankIcons = S.settings.bankIcons || {}; S.settings.bankIcons[k] = d; toast(d ? 'حُفظت الأيقونة ✓' : 'أُزيلت الأيقونة'); var c = $('#bkIcCard'), op = c && c.classList.contains('open'); c && c.remove(); bankIconCard(); var n2 = $('#bkIcCard'); op && n2 && n2.classList.add('open'); }
+      catch (e) { toast(e.message, true); }
+    };
+    v.querySelectorAll('#bkIcCard [data-bk]').forEach(function (i) { i.onchange = async function () { var f = i.files && i.files[0]; if (!f) return; try { save(i.dataset.bk, await shrinkImg(f, 160)); } catch (e) { toast(e.message, true); } }; });
+    v.querySelectorAll('#bkIcCard [data-bkx]').forEach(function (b) { b.onclick = function () { save(b.dataset.bkx, ''); }; });
+    try { setWrap(); } catch (e) {}
+  }
+  function homeHead() {
+    var v = $('#view'); try { if (!v || S.view !== 'home' || v.querySelector('.oh')) return; } catch (e) { return; }
+    var hr = v.querySelector(':scope > .head-row'), st = v.querySelector(':scope > .stats'), ds = v.querySelector(':scope > .dstrip');
+    if (!hr) return;
+    var sum = function (l) { return l.reduce(function (a, t) { return a + netOf(t); }, 0); };
+    var all = S.data.filter(function (t) { return !t.shareOnly; }), r = all.filter(isPending), td = r.filter(function (t) { return String(t.createdAt).slice(0, 10) === todayStr(); }), late = all.filter(isOverdue);
+    var rj = r.filter(function (t) { return isRajhi(t.iban); }), lc = r.filter(function (t) { return !isRajhi(t.iban); });
+    var dy = S.daily, cap = '';
+    if (dy && canBalance()) {
+      var on = !!dy.reached, auto = dy.auto && on && !dy.manual, tip = 'المحوّل اليوم ' + m2(dy.total) + (dy.limit ? ' من ' + m2(dy.limit) : '') + ' ر.س';
+      cap = '<button type="button" class="oh-sw' + (on ? ' on' : '') + (auto ? ' auto' : '') + '" id="ohCap" title="' + e2(tip) + '" aria-pressed="' + on + '"' + (auto ? ' disabled' : '') + '><span class="oh-k"></span><span class="oh-l">' + (on ? 'الحد مقفل' : 'الحد مفتوح') + '</span></button>';
+    }
+    var acts = (isOfficer() ? '<button class="oh-b pri" id="ohPdf" type="button">كل الحوالات PDF</button>' : '') + '<button class="oh-b" id="ohAll" type="button">كل التحويلات</button>' + cap;
+    var card = function (cls, ic, big, sub, k) { return '<button type="button" class="oh-c ' + cls + '" data-k="' + k + '">' + (ic ? '<span class="oh-ic">' + ic + '</span>' : '') + '<span class="oh-t"><b>' + big + '</b><span class="num">' + sub + '</span></span></button>'; };
+    var pill = function (cls, cnt, lbl, amt, k) { return '<button type="button" class="oh-p ' + cls + (cnt ? '' : ' zero') + '" data-k="' + k + '"><span class="oh-n num">' + cnt + '</span><span class="oh-t"><b>' + lbl + '</b><span class="num">' + m2(amt) + '</span></span></button>'; };
+    var dcap = dy && dy.limit ? '<div class="oh-cap"><span>المحوّل اليوم <b class="num">' + m2(dy.total) + '</b> من <span class="num">' + m2(dy.limit) + '</span> ر.س</span><i><s style="width:' + Math.min(100, dy.total / dy.limit * 100).toFixed(1) + '%"></s></i></div>' : '';
+    var html = '<div class="oh"><div class="oh-a">' + acts + '</div>' +
+      '<div class="oh-r1">' + card('tot', STACK_I, 'الحوالات المرفوعة', m2(sum(r)) + ' ر.س · ' + r.length + ' حوالة', 'pending') + card('rj', bankImg('rj') || BANK_I, '<span class="num">' + rj.length + '</span> حوالة راجحي', m2(sum(rj)) + ' ر.س', 'rj') + card('lc', bankImg('lc') || BANK_I, '<span class="num">' + lc.length + '</span> حوالة محلية', m2(sum(lc)) + ' ر.س', 'lc') + '</div>' +
+      '<div class="oh-r2">' + pill('bad', late.length, 'تجاوزت المدة', sum(late), 'overdue') + pill('ok', td.length, 'رُفعت اليوم', sum(td), 'today') + pill('info', r.length, 'بانتظار التحويل', sum(r), 'pending') + '</div>' + dcap + '</div>';
+    hr.insertAdjacentHTML('beforebegin', html);
+    [hr, st, ds].forEach(function (x) { x && x.classList.add('oh-hide'); });
+    var go2 = function (k) { S.sel.clear(); S.f.branch = ''; S.f.bank = k === 'rj' ? 'راجحي' : k === 'lc' ? 'محلي' : ''; S.f.st = k === 'overdue' ? 'overdue' : k === 'today' ? '' : 'pending'; go('requests'); };
+    v.querySelectorAll('.oh [data-k]').forEach(function (b) { b.onclick = function () { go2(b.dataset.k); }; });
+    var hp = $('#hPdf'), ha = $('#hAll');
+    $('#ohAll').onclick = function () { ha ? ha.click() : go2('pending'); };
+    if ($('#ohPdf')) $('#ohPdf').onclick = function () { hp && hp.click(); };
+    var cb = $('#ohCap'); if (cb) cb.onclick = function () { var x = $('#dsClose') || $('#dsOpen'); x ? x.click() : toast('الحد اليومي يُقفل تلقائياً عند الوصول للحد', true); };
+  }
   /* ---------- فك ربط الإيصال + تنبيه تغيير الحساب في تفاصيل الطلب ---------- */
   function detailsExtra(id) {
     var t = (S.data || []).find(function (x) { return x.id === id; }), body = document.querySelector('#sheet .sh-body') || document.querySelector('#sheet');
@@ -2068,7 +2217,7 @@
   }, 20000);
 
   ready(function () {
-    var rs = window.renderSettings; window.renderSettings = function () { var r = rs.apply(this, arguments); try { controlsCard(); setWrap(); } catch (e) {} return r; };
+    var rs = window.renderSettings; window.renderSettings = function () { var r = rs.apply(this, arguments); try { controlsCard(); entCard(); bankIconCard(); setWrap(); } catch (e) {} return r; };
     var ru = window.renderUsers; window.renderUsers = function () { var r = ru.apply(this, arguments); try { usersBack(); } catch (e) {} return r; };
     var ni = window.navItems; window.navItems = function () { var l = ni.apply(this, arguments); try { if (R() === 'admin') l = l.filter(function (x) { return x[0] !== 'users'; }); } catch (e) {} return l; };
     var vw = $('#view'); if (vw && window.MutationObserver) new MutationObserver(function () { try { setWrap(); riskBar(); } catch (e) {} }).observe(vw, { childList: true });
@@ -2087,6 +2236,8 @@
     var cc = window.chatClose; window.chatClose = function () { DM.mode = ''; DM.open = ''; return cc.apply(this, arguments); };
     var tEl = $('#toast'); tEl && tEl.addEventListener('click', function () { var u = tEl.dataset.dmt; if (!u) return; delete tEl.dataset.dmt; tEl.hidden = true; u === '*' ? dmList() : (DM.list ? 0 : 0, dmOpen(u)); });
     setTimeout(function () { try { chatBadge(); } catch (e) {} }, 1500);
+    var bo = $('#btnOut'); bo && bo.addEventListener('click', function () { try { var tk = lsJ('tamm_ent_tok', {}) || {}; delete tk[tammEnt()]; lsW('tamm_ent_tok', tk); } catch (e) {} }, true);
+    setTimeout(function () { try { S.user && (entRemember(tammEnt(), (S.settings || {}).companyName || '', S.user && S.user.username), entHeader()); } catch (e) {} }, 600);
     var op = window.openPassword; window.openPassword = function () { var r = op.apply(this, arguments); try { avEditor(); } catch (e) {} return r; };
     var rsh = window.renderShell; window.renderShell = function () { var r = rsh.apply(this, arguments); try { var me = $('#meAv'); me && delete me.dataset.src; avPaint(); avLoad(); } catch (e) {} return r; };
     var wq = window.waQuick, isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
@@ -2095,6 +2246,7 @@
     var od = window.openDetails; window.openDetails = function (id) { var r = od.apply(this, arguments); try { detailsExtra(id); riskDetail(id); remDetail(id); AVdet = id; avPaint(); } catch (e) {} return r; };
     var sh = window.renderShell; window.renderShell = function () {
       var r = sh.apply(this, arguments);
+      try { entRemember(tammEnt(), (S.settings || {}).companyName || '', S.user && S.user.username); entHeader(); } catch (x) {}
       try { if (S.view === 'users') { var stb = document.querySelector('#tabs .tab[data-v="settings"]'); stb && stb.classList.add('on'); } } catch (x) {}
       try { var t = S.lic || {}, e = $('#licBar'); if (R() !== 'admin' && t.plan !== 'تجريبي' && t.daysLeft != null && t.daysLeft <= 7 && e) { e.hidden = false; e.innerHTML = 'ينتهي اشتراك النظام بعد <b class="num">' + t.daysLeft + '</b> ' + (t.daysLeft === 1 ? 'يوم' : 'أيام') + ' · أبلغ مدير النظام للتجديد'; } } catch (x) {}
       return r;
@@ -2105,9 +2257,15 @@
       if (fn === 'submitBatch' && r && r.needInvoice) setTimeout(function () { toast(r.needInvoice + ' طلب بمبلغ كبير بدون فاتورة — أُعيد لك لإرفاق صورة الفاتورة', true); }, 1800);
       return r;
     };
-    var ld = window.loadData; window.loadData = async function () { var r = await ld.apply(this, arguments); setTimeout(remindTick, 1500); setTimeout(riskBar, 400); avLoad(); return r; };
+    var ld = window.loadData; window.loadData = async function () { var r = await ld.apply(this, arguments); setTimeout(remindTick, 1500); setTimeout(riskBar, 400); avLoad(); try { S.user && (entRemember(tammEnt(), (S.settings || {}).companyName || '', S.user && S.user.username), entHeader()); } catch (e) {} return r; };
     setInterval(remindTick, 5 * 6e4);
     try { NEWS_TXT['فك ربط الإيصال'] = 'فُك ربط إيصال من طلب'; NEWS_TXT['تذكير تأكيد الاستلام'] = 'تذكير: إيصالات بانتظار تأكيدك'; NEWS_TXT['تأخر تأكيد الاستلام'] = 'تأخر الفرع في تأكيد الاستلام'; } catch (e) {}
   });
 
+})();
+
+/* شاشة الدخول: زر الانتقال لشركة أخرى */
+(function () {
+  function t() { try { var f = document.querySelector('#loginForm'); if (f && window.tammEntModal) { if (!document.querySelector('#entLg')) { var cur = tammEnt(), L = []; try { L = JSON.parse(localStorage.getItem('tamm_ents') || '[]') || []; } catch (e) {} var other = L.filter(function (x) { return x && x.id !== cur; }); var nm = (L.find(function (x) { return x && x.id === cur; }) || {}).name; f.insertAdjacentHTML('afterend', '<div id="entLg" class="ent-lg">' + (cur ? '<span class="tag">' + String(nm || ('شركة ' + cur.toUpperCase())).replace(/[<>&"]/g, '') + '</span>' : '') + '<button type="button" class="btn ghost sm" id="entLgB">' + (other.length ? 'التبديل إلى شركة أخرى' : 'الدخول إلى شركة أخرى بالكود') + '</button></div>'); document.querySelector('#entLgB').onclick = function () { tammEntModal(); }; } } } catch (e) {} }
+  setInterval(t, 1200); setTimeout(t, 300);
 })();

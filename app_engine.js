@@ -18,6 +18,8 @@ function rows_(e) {
     }
     /* مدير الفرع المسموح له برفع الحوالات يُعامَل كمحاسب فرع في فروعه، وتبقى صلاحيته المسجّلة كما هي */
     if (e === 'users' && s.role === 'brmgr' && s.canUpload === 'نعم') { s._role = 'brmgr'; s.role = 'branch'; }
+    /* المدير العام: يرى ويعتمد مثل المدير المالي، ويظهر باسمه */
+    if (e === 'users' && s.role === 'gm') { s._role = 'gm'; s.role = 'cfo'; }
     s[first] !== '' && out.push(s);
   }
   return out;
@@ -29,7 +31,7 @@ function put_(e, n, t) {
     if (nums[f]) { const v = Number(n[f]) || 0; v && (r[f] = v); }
     else { const v = n[f] == null ? '' : String(n[f]); v !== '' && (r[f] = v); }
   }
-  if (e === 'users' && n._role) r.role = n._role;
+  if (e === 'users' && n._role && ((n._role === 'brmgr' && n.role === 'branch') || (n._role === 'gm' && n.role === 'cfo'))) r.role = n._role;
   const ex = t ? TAMM.get('t_' + e, t) : null, id = t ? String(t) : TAMM.newId();
   TAMM.put('t_' + e, id, ex ? ex.o : TAMM.newOrder(), r);
   n._r = id;
@@ -64,7 +66,7 @@ function replaceAll_(e, n) {
       if (nums[f]) { const v = Number(s[f]) || 0; v && (r[f] = v); }
       else { const v = s[f] == null ? '' : String(s[f]); v !== '' && (r[f] = v); }
     }
-    if (e === 'users' && s._role) r.role = s._role;
+    if (e === 'users' && s._role && ((s._role === 'brmgr' && s.role === 'branch') || (s._role === 'gm' && s.role === 'cfo'))) r.role = s._role;
     return { s: s, id: id, r: r };
   });
   cur.forEach(function (rec) { used[rec.id] || TAMM.remove(c, rec.id); });
@@ -902,9 +904,13 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
       cfg = await TAMM.unlockLink(dat, code);
       if (!cfg) throw new Error('BAD_CODE');
     }
+    /* الكيان (شركة مستقلة بحساباتها ومستخدميها) يُحفظ في مساحة منفصلة داخل قاعدة البيانات نفسها */
+    let ent = ''; try { ent = String(TAMM.ls.get('tamm_ent', '') || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20); } catch (x) {}
+    TAMM.ent = ent;
+    if (cfg.projectId && ent) cfg = Object.assign({}, cfg, { root: 'ent_' + ent });
     TAMM.cfg = cfg;
     if (cfg.projectId && cfg.apiKey) {
-      TAMM.scope = String(cfg.projectId);
+      TAMM.scope = String(cfg.projectId) + (ent ? '~' + ent : ''); TAMM.licScope = String(cfg.projectId);
       if (!opt.firebase) { await loadJs(fbUrls('app')); await loadJs(fbUrls('auth')); await loadJs(fbUrls('firestore')); }
       TAMM.backend = new TAMM.FirestoreBackend(opt.firebase || G.firebase, cfg, TAMM.cols);
       TAMM.mode = 'cloud';
@@ -912,7 +918,7 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
       if (onWeb) throw new Error('هذه النسخة غير مربوطة بقاعدة البيانات.');
       let id = TAMM.ls.get('tamm_local_id', '');
       if (!id) { id = 'local-' + TAMM.newId(); TAMM.ls.set('tamm_local_id', id); }
-      TAMM.scope = id;
+      TAMM.scope = id + (ent ? '~' + ent : ''); TAMM.licScope = id;
       TAMM.backend = new TAMM.LocalBackend(TAMM.cols);
       TAMM.mode = 'local';
     }
@@ -934,6 +940,13 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
     /* لا مستخدمين محلياً ولم تؤكد السحابة ذلك بعد: ننتظر تأكيدها قبل فتح الواجهة */
     if (TAMM.mode === 'cloud' && !TAMM.list('t_users').length && TAMM.backend.waitServer) await TAMM.backend.waitServer('t_users', TAMM.bootWait || 30000);
     try { if (TAMM.list('t_users').length && TAMM.markLatin()) TAMM.flush(); } catch (x) {}
+    /* كيان جديد يُفتح لأول مرة: ينسخ الترخيص وربط Google Drive والمساعد من الكيان الذي أنشأه */
+    if (ent && !TAMM.list('t_users').length) {
+      try {
+        const sd = TAMM.ls.get('tamm_ent_seed_' + ent, null);
+        if (sd && typeof sd === 'object') { Object.keys(sd).forEach(function (k) { if (/^(LIC_CODE|DRIVE_URL|DRIVE_KEY|DRIVE_V|DRIVE_KEEP|AI_ON|AI_MODEL)$/.test(k) && sd[k] && !(k in TAMM.props)) TAMM.kvSet('props', k, String(sd[k])); }); TAMM.flush(); }
+      } catch (x) {}
+    }
     opt.noMaint || TAMM.arKick(15000);
     TAMM.ready = true;
     TAMM.seq.topUp(SEQ_KEYS, seqFloor_);
@@ -1611,4 +1624,51 @@ API_FNS.dmContacts = 1; API_FNS.dmGet = 1; API_FNS.dmSend = 1;
       TAMM._dmT = setTimeout(function () { try { const P = G.parent; P && P !== G && typeof P.pulseTick === 'function' && P.pulseTick(); } catch (x) {} }, 350);
     };
   }
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* ===== الكيانات: شركات مستقلة يتنقل بينها من له حساب فيها ===== */
+function entList_() { try { const l = JSON.parse(TAMM.props.ENTS || '[]'); return Array.isArray(l) ? l : []; } catch (x) { return []; } }
+function entInfo(e) { auth_(e); return { cur: TAMM.ent || '', list: entList_() }; }
+function entCreate(e, name) {
+  const u = auth_(e, ['admin']);
+  name = String(name || '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || name.length > 80) throw new Error('اكتب اسم الشركة (حرفان على الأقل).');
+  return withLock_(function () {
+    const L = entList_();
+    if (L.some(function (x) { return x.name === name; })) throw new Error('يوجد كيان بهذا الاسم.');
+    let id = ''; const A = 'abcdefghjkmnpqrstuvwxyz23456789';
+    do { id = ''; for (let i = 0; i < 6; i++) id += A.charAt(Math.floor(Math.random() * A.length)); } while (L.some(function (x) { return x.id === id; }) || id === TAMM.ent);
+    L.push({ id: id, name: name, at: now_(), by: u.username });
+    TAMM.kvSet('props', 'ENTS', JSON.stringify(L));
+    log_(u, '', 'إنشاء كيان', name + ' — ' + id.toUpperCase());
+    const seed = {}; ['LIC_CODE', 'DRIVE_URL', 'DRIVE_KEY', 'DRIVE_V', 'DRIVE_KEEP', 'AI_ON', 'AI_MODEL'].forEach(function (k) { if (TAMM.props[k]) seed[k] = TAMM.props[k]; });
+    return { id: id, name: name, seed: seed, list: L };
+  });
+}
+API_FNS.entInfo = 1; API_FNS.entCreate = 1;
+
+
+/* ===== صلاحية المدير العام ===== */
+(function () {
+  const order = ['admin', 'gm', 'cfo', 'accmgr', 'central', 'officer', 'supervisor', 'brmgr', 'branch', 'viewer'], cur = Object.assign({}, ROLES, { gm: 'المدير العام' });
+  Object.keys(ROLES).forEach(function (k) { delete ROLES[k]; });
+  order.concat(Object.keys(cur)).forEach(function (k) { if (cur[k] && !ROLES[k]) ROLES[k] = cur[k]; });
+})();
+
+/* ===== أيقونات البنوك يرفعها مدير النظام ===== */
+function bankIconSet(e, k, data) {
+  const u = auth_(e, ['admin']);
+  if (k !== 'rj' && k !== 'lc') throw new Error('نوع غير معروف.');
+  data = String(data || '');
+  if (data && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(data)) throw new Error('صيغة الصورة غير مدعومة.');
+  if (data.length > 80000) throw new Error('حجم الصورة كبير.');
+  TAMM.kvSet('props', 'BANKICON_' + k, data || null); TAMM.flush();
+  try { CacheService.getScriptCache().put('rev', revNew_(), 21600); } catch (x) {}
+  log_(u, '', 'تعديل أيقونة بنك', k === 'rj' ? 'الراجحي' : 'البنوك المحلية');
+  return { ok: true };
+}
+API_FNS.bankIconSet = 1;
+(function (G) {
+  const ps1 = G.publicSettings_;
+  G.publicSettings_ = function () { const r = ps1.apply(this, arguments); try { r.bankIcons = { rj: TAMM.props.BANKICON_rj || '', lc: TAMM.props.BANKICON_lc || '' }; } catch (x) {} return r; };
 })(typeof window !== 'undefined' ? window : globalThis);
