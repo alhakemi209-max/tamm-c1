@@ -1151,6 +1151,10 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     var tt = document.querySelector('#toast'); if (tt) tt.hidden = true;
     var o = load(), n = unread(), WIN = /Windows/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
     var ext = document.querySelector('#btnBell') && (WIN || window.__pushOn);
+    if (!ext && document.querySelector('#btnBell') && !panel._chk) {
+      panel._chk = 1;
+      call('pushInfo', S.token, '').then(function (i) { panel._chk = 0; if (i && i.on) { window.__pushOn = true; var bb = document.querySelector('#btnBell'); bb && (bb.hidden = false); if (document.querySelector('#sheet .ntf-list')) panel(); } }, function () { panel._chk = 0; });
+    }
     var list = o.items.length ? o.items.map(function (it, i) {
       var rem = it.k === 'تذكير المسؤول';
       return '<button class="ntf-it' + (it.r ? '' : ' un') + ' v-' + it.v + (rem ? ' v-rem' : '') + '" data-i="' + i + '" type="button"><span class="ntf-ic">' + (rem ? BELL : ico(icon(it.v))) + '</span><span class="ntf-tx"><b>' + esc2(label(it)) + '</b>' +
