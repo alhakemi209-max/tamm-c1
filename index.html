@@ -458,6 +458,24 @@ html[data-theme=dark] ::selection{background:rgba(63,211,154,.30);color:#fff}
 .bk-prev img{width:100%;height:100%;object-fit:contain;padding:5px}
 .bk-prev .ic{width:28px;height:28px}
 </style>
+<style id="mfix">
+@media(max-width:720px){
+html.chat-lock,html.chat-lock body{overflow:hidden!important;overscroll-behavior:none}
+#chatBd{position:fixed;inset:0;z-index:54;background:rgba(0,0,0,.45);touch-action:none}
+.chat,.chat-b{overscroll-behavior:contain}
+.chat-h{touch-action:none}
+table.grid tr.st-err td,table.grid tr.st-block td,table.grid tr.st-warn td{background:transparent!important}
+table.grid tr.st-err,table.grid tr.st-block{border-color:var(--bad);box-shadow:inset -3px 0 0 var(--bad)}
+table.grid tr.st-warn{border-color:var(--warn);box-shadow:inset -3px 0 0 var(--warn)}
+.sumbar{position:static!important;box-shadow:none}
+#view{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+.chat-fab,.ai-fab{padding:10px!important;transform:scale(.88);transform-origin:left bottom;opacity:.92}
+}
+#chatBd{display:none}html.chat-lock #chatBd{display:block}
+@media(min-width:721px){html.chat-lock #chatBd{display:none}}
+.tv,.tv *,.kv .v,.cards td,.cards td *,.mv-card *,.mono{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.cards table.tbl td>.tv{max-width:100%}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>

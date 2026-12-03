@@ -2273,3 +2273,11 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   function t() { try { var f = document.querySelector('#loginForm'); if (f && window.tammEntModal) { if (!document.querySelector('#entLg')) { var cur = tammEnt(), L = []; try { L = JSON.parse(localStorage.getItem('tamm_ents') || '[]') || []; } catch (e) {} var other = L.filter(function (x) { return x && x.id !== cur; }); var nm = (L.find(function (x) { return x && x.id === cur; }) || {}).name; f.insertAdjacentHTML('afterend', '<div id="entLg" class="ent-lg">' + (cur ? '<span class="tag">' + String(nm || ('شركة ' + cur.toUpperCase())).replace(/[<>&"]/g, '') + '</span>' : '') + '<button type="button" class="btn ghost sm" id="entLgB">' + (other.length ? 'التبديل إلى شركة أخرى' : 'الدخول إلى شركة أخرى بالكود') + '</button></div>'); document.querySelector('#entLgB').onclick = function () { tammEntModal(); }; } } } catch (e) {} }
   setInterval(t, 1200); setTimeout(t, 300);
 })();
+
+/* chat lock */
+(function(){var bd,q=0;function sync(){q=0;var c=document.getElementById('chat'),on=!!(c&&!c.hidden&&c.innerHTML.trim());document.documentElement.classList.toggle('chat-lock',on);
+if(on&&!bd){bd=document.createElement('div');bd.id='chatBd';bd.addEventListener('click',function(){try{window.chatClose&&chatClose()}catch(e){}});
+['touchmove','wheel'].forEach(function(t){bd.addEventListener(t,function(e){e.preventDefault()},{passive:false})});document.body.appendChild(bd)}}
+function go(){if(!q){q=1;requestAnimationFrame(sync)}}
+function start(){new MutationObserver(go).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});sync()}
+document.readyState==='loading'?document.addEventListener('DOMContentLoaded',start):start()})();
