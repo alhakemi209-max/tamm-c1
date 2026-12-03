@@ -2702,10 +2702,14 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var AUTO_K = 'tamm_inbox_auto';
   function auto() { try { return localStorage.getItem(AUTO_K) !== '0'; } catch (e) { return true; } }
   function can() { try { return !!(S.token && isOfficer()); } catch (e) { return false; } }
+  /* الميزة تعمل فقط في برنامج ويندوز الذي يدعمها (يُعلن ذلك بعد اكتمال فتح الصفحة)، ولا يُستدعى التطبيق أبداً أثناء الفتح */
+  function caps() { return !!(window.__tammCaps && window.__tammCaps.inbox === true); }
+  var TRY_K = 'tamm_inbox_try';
+  function tripped() { try { return !!localStorage.getItem(TRY_K); } catch (e) { return false; } }
   function e2(s) { return esc(s); }
   function ago(t) { var s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'قبل لحظات' : s < 3600 ? 'قبل ' + Math.round(s / 60) + ' د' : 'قبل ' + Math.round(s / 3600) + ' س'; }
   async function status() {
-    if (!isApp()) return;
+    if (!isApp() || !caps() || IB.blocked) return;
     try {
       var r = await nat('inboxStatus');
       IB.ok = !!(r && r.ok); IB.dirs = (r && r.dirs) || [];
@@ -2716,8 +2720,14 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function paint() {
     var host = $('#ibBar');
     var inMatch = false; try { inMatch = S.view === 'match'; } catch (e) {}
-    if (!inMatch || !IB.ok || !can()) { host && host.remove(); return; }
+    if (!inMatch || !(IB.ok || IB.blocked) || !can()) { host && host.remove(); return; }
     if (!host) { var d = $('#drop'); if (!d) return; d.insertAdjacentHTML('afterend', '<div class="ib-bar" id="ibBar"></div>'); host = $('#ibBar'); }
+    if (IB.blocked) {
+      host.className = 'ib-bar off';
+      host.innerHTML = '<div class="ib-top"><span class="ib-tx"><b>السحب التلقائي من المجلدات متوقف</b><small>أُوقف احتياطاً بعد إغلاق مفاجئ للبرنامج. اسحب الإيصالات يدوياً، أو أعد تشغيله.</small></span><button class="btn ghost sm" id="ibRetry" type="button">إعادة التشغيل</button></div>';
+      $('#ibRetry').onclick = function () { try { localStorage.removeItem(TRY_K); } catch (e) {} IB.blocked = false; boot(); };
+      return;
+    }
     var FOLD = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
     var D = IB.dirs || [], miss = D.filter(function (d) { return !d.exists; }).length, subs = D.reduce(function (a, d) { return a + (d.exists ? d.subs || 0 : 0); }, 0);
     if (!D.length) {
@@ -2750,7 +2760,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     return { file: new File([u], r.name, { type: r.mime }), hash: await sha256(u.buffer) };
   }
   async function tick() {
-    if (!IB.on || !can()) return;
+    if (!IB.on || !can() || !caps() || IB.blocked) return;
     if (IB.busy) { IB.again = true; return; }
     IB.busy = true;
     try {
@@ -2814,13 +2824,26 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     if (!window.applyReceipts._ib) { var ap = window.applyReceipts; window.applyReceipts = async function () { var r = await ap.apply(this, arguments); try { await moveDone(); } catch (e) {} return r; }; window.applyReceipts._ib = 1; }
     return true;
   }
-  window.tammInboxPing = function () { tick(); };
+  window.tammInboxPing = function () { IB.ready && tick(); };
+  /* أول استدعاء للتطبيق: بعد الدخول، وبعلامة أمان تُمسح عند نجاحه — فإن أُغلق البرنامج عنده لا يُعاد تلقائياً */
+  async function boot() {
+    if (!isApp() || !caps() || !can()) return;
+    var proven = false; try { proven = localStorage.getItem('tamm_inbox_ok') === '1'; } catch (e) {}
+    if (!proven) {
+      if (tripped()) { IB.blocked = true; paint(); return; }
+      try { localStorage.setItem(TRY_K, String(Date.now())); } catch (e) {}
+      await new Promise(function (r) { setTimeout(r, 6000); });
+    }
+    await status();
+    try { localStorage.removeItem(TRY_K); IB.ok && localStorage.setItem('tamm_inbox_ok', '1'); } catch (e) {}
+    IB.ready = true;
+    tick();
+  }
   function start() {
     if (!isApp()) return;
     var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 500);
-    status();
-    setInterval(function () { if (can()) { IB.ok && !IB.on ? 0 : tick(); } }, 30000);
-    var w = setInterval(function () { if (can()) { clearInterval(w); status().then(tick); } }, 1500);
+    setInterval(function () { IB.ready && IB.on && can() && tick(); }, 30000);
+    var w = setInterval(function () { if (caps() && can()) { clearInterval(w); boot(); } }, 2000);
   }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
 })();
