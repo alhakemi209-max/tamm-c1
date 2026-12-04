@@ -1516,6 +1516,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       row('إقفال الشهر', 'بعد الإقفال لا يمكن تسجيل أو تعديل تحويلات بتاريخ هذا الشهر أو ما قبله.', '', '<div class="pro-in"><input class="field num" id="pcCm" type="month" value="' + e2(p.closeMonth) + '" max="' + d0().slice(0, 7) + '"><span>' + (p.closeMonth ? 'مقفل حتى نهاية ' + e2(p.closeMonth) : 'لا يوجد شهر مقفل') + '</span>' + (p.closeMonth ? '<button class="btn ghost sm" id="pcCmX" type="button">إعادة فتح</button>' : '') + '</div>') +
       row('تذكير تأكيد الاستلام', 'يذكّر الفرع إذا لم يؤكد استلام الإيصال، ثم يُبلَّغ مدير الفرع والمسؤول عند التأخر أكثر.', sw('pcRm', p.remind.on), '<div class="pro-in"><span>تذكير بعد</span><input class="field num" id="pcRmD" type="number" min="1" max="30" value="' + p.remind.days + '"><span>يوم · تصعيد بعد</span><input class="field num" id="pcRmE" type="number" min="2" max="60" value="' + p.remind.esc + '"><span>يوم</span></div>') +
       row('القفل التلقائي', 'يخرج المستخدم تلقائياً إذا ترك النظام مفتوحاً بدون استخدام.', sw('pcId', p.idle.on), '<div class="pro-in"><span>بعد</span><input class="field num" id="pcIdM" type="number" min="3" max="240" value="' + p.idle.min + '"><span>دقيقة</span></div>') +
+      row('اعتماد مباشر للإيصالات بدون طلب', 'الإيصال المسحوب من مجلدات الكمبيوتر وليس له طلب مرفوع يُسجَّل مباشرة في حوالات فرعه. عند إيقافه ينتظر تعميد مسؤول التحويلات في «مطابقة الإيصالات».', sw('pcRd', !!p.rcDirect), '') +
       row('اعتماد الأجهزة الجديدة', 'إذا دخل مستخدم من جهاز لأول مرة يحتاج موافقتك. أول جهاز لكل مستخدم يُعتمد تلقائياً، ومدير النظام مستثنى.', sw('pcDv', p.devAppr), '<div id="pcDvL"></div>') +
       '<details class="pro-det"><summary>إعداد قيود أونكس</summary><div class="pro-grid"><label><span class="lbl">رقم حساب البنك في الدليل</span><input class="field num" id="pcOb" value="' + e2(p.onyx.bank) + '" placeholder="يُستخدم رقم حساب الفرع إن تُرك فارغاً"></label><label><span class="lbl">اسم حساب البنك</span><input class="field" id="pcObn" value="' + e2(p.onyx.bankName) + '"></label><label><span class="lbl">بادئة حساب المورد</span><input class="field num" id="pcOv" value="' + e2(p.onyx.vendorPrefix) + '" placeholder="مثال: 2101"></label><label><span class="lbl">حساب مصروف الفواتير</span><input class="field num" id="pcOx" value="' + e2(p.onyx.billAcct) + '"></label></div></details>' +
       '<div class="err" id="pcE" hidden></div><div class="acts"><button class="btn primary" id="pcS" type="button">حفظ الضوابط</button></div>';
@@ -1524,7 +1525,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     var save = async function (extra) {
       var b = $('#pcS'), er = $('#pcE'); er.hidden = true; busy(b, true);
       try {
-        var r = await call('proSet', S.token, Object.assign({ ibanGuard: chk('pcIb'), approval: { on: chk('pcAp'), min: Number(val('pcApM')) || 0, newAcct: chk('pcApN') }, invReq: { on: chk('pcIv'), min: Number(val('pcIvM')) || 0 }, closeMonth: val('pcCm') || '', remind: { on: chk('pcRm'), days: Number(val('pcRmD')), esc: Number(val('pcRmE')) }, idle: { on: chk('pcId'), min: Number(val('pcIdM')) }, devAppr: chk('pcDv'), onyx: { bank: val('pcOb'), bankName: val('pcObn'), vendorPrefix: val('pcOv'), billAcct: val('pcOx') } }, extra || {}));
+        var r = await call('proSet', S.token, Object.assign({ ibanGuard: chk('pcIb'), approval: { on: chk('pcAp'), min: Number(val('pcApM')) || 0, newAcct: chk('pcApN') }, invReq: { on: chk('pcIv'), min: Number(val('pcIvM')) || 0 }, closeMonth: val('pcCm') || '', remind: { on: chk('pcRm'), days: Number(val('pcRmD')), esc: Number(val('pcRmE')) }, idle: { on: chk('pcId'), min: Number(val('pcIdM')) }, devAppr: chk('pcDv'), rcDirect: chk('pcRd'), onyx: { bank: val('pcOb'), bankName: val('pcObn'), vendorPrefix: val('pcOv'), billAcct: val('pcOx') } }, extra || {}));
         S.settings.pro = r.pro; S.settings.approval = r.approval; toast('حُفظت الضوابط ✓');
         $('#proCtl').remove(); controlsCard();
       } catch (e) { er.textContent = e.message; er.hidden = false; busy(b, false); }
@@ -2892,6 +2893,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var done = 0;
       if (auto()) {
         var ok = mine.filter(function (r) { if (r.status !== 'ok' || !r.include || r.result) return false; try { var q = nmIssue(r); return !q || q.same; } catch (e) { return true; } });
+        /* إعداد «اعتماد مباشر للإيصالات بدون طلب»: ما عُرف فرعه ومبلغه وليس له طلب يُسجَّل في حوالات الفرع دون تعميد */
+        var direct = false; try { direct = !!(S.settings.pro && S.settings.pro.rcDirect); } catch (e) {}
+        if (direct) ok = ok.concat(mine.filter(function (r) { return r.status === 'none' && !r.result && !r.requestId && !r.incoming && r.fromB && r.amount > 0 && r.parsed; }));
         done = await applyAuto(ok);
       }
       var rev = mine.filter(function (r) { return !r.result && r.status !== 'dup'; }).length;

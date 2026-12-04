@@ -1026,6 +1026,7 @@ function proClean_(n, cur) {
   if (n.invReq) o.invReq = { on: !!n.invReq.on, min: num(n.invReq.min, 0, 1e9, 20000) };
   if (n.idle) o.idle = { on: !!n.idle.on, min: num(n.idle.min, 3, 240, 15) };
   if ('devAppr' in n) o.devAppr = !!n.devAppr;
+  if ('rcDirect' in n) o.rcDirect = !!n.rcDirect;
   if (n.remind) o.remind = { on: !!n.remind.on, days: num(n.remind.days, 1, 30, 2), esc: num(n.remind.esc, 2, 60, 4) };
   if (n.onyx) o.onyx = { bank: String(n.onyx.bank || '').trim().slice(0, 40), bankName: String(n.onyx.bankName || '').trim().slice(0, 80) || 'البنك', vendorPrefix: String(n.onyx.vendorPrefix || '').trim().slice(0, 20), billAcct: String(n.onyx.billAcct || '').trim().slice(0, 40) };
   if (o.remind.esc <= o.remind.days) o.remind.esc = o.remind.days + 1;
@@ -1048,7 +1049,7 @@ API_FNS.proInfo = 1; API_FNS.proSet = 1;
 (function (G) {
   /* الإعدادات العامة تحمل الضوابط للواجهة */
   const ps0 = G.publicSettings_;
-  G.publicSettings_ = function () { const r = ps0.apply(this, arguments); try { const p = pro_(); r.pro = { ibanGuard: p.ibanGuard, closeMonth: p.closeMonth, invReq: p.invReq, idle: p.idle, devAppr: p.devAppr, remind: p.remind }; } catch (x) {} return r; };
+  G.publicSettings_ = function () { const r = ps0.apply(this, arguments); try { const p = pro_(); r.pro = { ibanGuard: p.ibanGuard, closeMonth: p.closeMonth, invReq: p.invReq, idle: p.idle, devAppr: p.devAppr, remind: p.remind, rcDirect: !!p.rcDirect }; } catch (x) {} return r; };
 
   /* حماية تغيير الآيبان: حساب جديد لمورد قائم لم يُحوَّل له من قبل يحتاج اعتماداً */
   const na0 = G.needApproval_;
