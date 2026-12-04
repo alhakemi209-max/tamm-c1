@@ -3180,3 +3180,30 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   }
   }
 })();
+
+/* ===== الطابع الوطني: مرور 300 عام على تأسيس الدولة السعودية ===== */
+(function () {
+  'use strict';
+  var ART = '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i><i class="nat-l1"></i><i class="nat-l2"></i><i class="nat-l3"></i></div><span class="nat-badge" aria-hidden="true"></span>';
+  function hook() {
+    if (typeof window.heroHtml !== 'function') return false;
+    if (window.heroHtml._nat) return true;
+    var h0 = window.heroHtml;
+    window.heroHtml = function () {
+      var s = h0.apply(this, arguments);
+      if (!s || s.indexOf('<section class="hero"') !== 0) return s;
+      var i = s.indexOf('>');
+      return '<section class="hero nat"' + s.slice(19, i + 1) + ART + s.slice(i + 1);
+    };
+    window.heroHtml._nat = 1;
+    return true;
+  }
+  function decorate() {
+    var o = document.querySelector('#view .oh:not(.nat)');
+    if (o) { o.classList.add('nat'); o.insertAdjacentHTML('afterbegin', '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-l2"></i></div>'); }
+  }
+  if (!hook()) { var iv = setInterval(function () { if (hook()) { clearInterval(iv); try { typeof render === 'function' && S && S.user && render(); } catch (e) {} } }, 200); }
+  var q = 0;
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; requestAnimationFrame(function () { q = 0; decorate(); }); } }).observe(document.body, { childList: true, subtree: true }); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();
