@@ -3184,7 +3184,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
 /* ===== الطابع الوطني: مرور 300 عام على تأسيس الدولة السعودية ===== */
 (function () {
   'use strict';
-  var ART = '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i><i class="nat-l1"></i><i class="nat-l2"></i><i class="nat-l3"></i></div><span class="nat-badge" aria-hidden="true"></span>';
+  var ART = '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i><i class="nat-l2"></i></div><span class="nat-badge" aria-hidden="true"></span><span class="nat-lo a" aria-hidden="true"></span><span class="nat-lo b" aria-hidden="true"></span>';
   function hook() {
     if (typeof window.heroHtml !== 'function') return false;
     if (window.heroHtml._nat) return true;
@@ -3200,10 +3200,131 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   }
   function decorate() {
     var o = document.querySelector('#view .oh:not(.nat)');
-    if (o) { o.classList.add('nat'); o.insertAdjacentHTML('afterbegin', '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-l2"></i></div>'); }
+    if (o) { o.classList.add('nat'); o.insertAdjacentHTML('afterbegin', '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i></div><span class="nat-badge" aria-hidden="true"></span><span class="nat-lo a" aria-hidden="true"></span><span class="nat-lo b" aria-hidden="true"></span><span class="nat-tag" aria-hidden="true">مرور 300 عام على تأسيس<br>الدولة السعودية</span>'); }
   }
   if (!hook()) { var iv = setInterval(function () { if (hook()) { clearInterval(iv); try { typeof render === 'function' && S && S.user && render(); } catch (e) {} } }, 200); }
   var q = 0;
   function obs() { try { new MutationObserver(function () { if (!q) { q = 1; requestAnimationFrame(function () { q = 0; decorate(); }); } }).observe(document.body, { childList: true, subtree: true }); } catch (e) {} }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();
+
+/* ===== كشف الرفع: اختيار المورد من القائمة بضغطة واحدة، والانتقال بزر Enter خانة خانة ===== */
+(function () {
+  'use strict';
+  function ready() { try { return typeof AC !== 'undefined' && typeof window.acPick === 'function' && typeof window.acDraw === 'function'; } catch (e) { return false; } }
+  /* عند امتلاء آخر صف يُعاد رسم الجدول فيُستبدل حقل المورد بحقل جديد؛ القائمة كانت تبقى مرتبطة بالحقل القديم فلا يُستجاب للضغط */
+  function live(inp) {
+    if (!inp || inp.isConnected) return inp;
+    try {
+      var tr = inp.closest('tr[data-i]'), k = inp.getAttribute('data-k');
+      if (tr && k) { var n = document.querySelector('#gbody tr[data-i="' + tr.getAttribute('data-i') + '"] [data-k="' + k + '"]'); if (n) return n; }
+      if (inp.id) return document.getElementById(inp.id) || inp;
+    } catch (e) {}
+    return inp;
+  }
+  function where(el) { try { var tr = el.closest('#gbody tr[data-i]'); return tr ? { i: Number(tr.getAttribute('data-i')), k: el.getAttribute('data-k') } : null; } catch (e) { return null; } }
+  function fields(i) {
+    var tr = document.querySelector('#gbody tr[data-i="' + i + '"]'); if (!tr) return [];
+    return [].slice.call(tr.querySelectorAll('input[data-k],select[data-k]')).filter(function (x) { return !x.disabled && !x.readOnly && x.offsetParent !== null; });
+  }
+  function focusAt(i, k) {
+    var L = fields(i), el = L.filter(function (x) { return x.getAttribute('data-k') === k; })[0] || L[0];
+    if (!el) return false;
+    el.focus(); try { el.select && el.type !== 'select-one' && el.select(); } catch (e) {}
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+    return true;
+  }
+  /* الخانة التالية في نفس الصف، وبعد آخر خانة: أول خانة في الصف الذي تحته (ويُضاف صف جديد عند الحاجة) */
+  function next(pos) {
+    if (!pos) return;
+    setTimeout(function () {
+      var L = fields(pos.i), ks = L.map(function (x) { return x.getAttribute('data-k'); }), ix = ks.indexOf(pos.k);
+      if (ix >= 0 && ix < L.length - 1) { focusAt(pos.i, ks[ix + 1]); return; }
+      if (fields(pos.i + 1).length) { focusAt(pos.i + 1, 'vendor'); return; }
+      try { if (S.grid && pos.i === S.grid.length - 1) { S.grid.push(emptyRow()); saveDraft(); drawGrid({ i: pos.i + 1, k: 'vendor' }); return; } } catch (e) {}
+    }, 0);
+  }
+  function boot() {
+    var pick0 = window.acPick, draw0 = window.acDraw;
+    window.acPick = function (t) {
+      AC.inp = live(AC.inp);
+      var pos = AC.inp ? where(AC.inp) : null, r = pick0.apply(this, arguments);
+      if (pos) next(pos);
+      return r;
+    };
+    window.acDraw = function () { AC.inp = live(AC.inp); return draw0.apply(this, arguments); };
+    /* بعد إعادة رسم الجدول أثناء الكتابة يبقى المؤشر في آخر النص (كان يرجع لأوله فتنعكس الحروف) */
+    if (typeof window.drawGrid === 'function' && !window.drawGrid._caret) {
+      var dg0 = window.drawGrid;
+      window.drawGrid = function () {
+        var r = dg0.apply(this, arguments), a = document.activeElement;
+        try { if (a && a.matches && a.matches('#gbody input[data-k]') && typeof a.value === 'string' && a.type !== 'number') { var n = a.value.length; a.setSelectionRange(n, n); } } catch (e) {}
+        return r;
+      };
+      window.drawGrid._caret = 1;
+    }
+    /* الاختيار بالفأرة أو القلم ينفّذ فور الضغط، وباللمس عند رفع الإصبع (حتى يمكن تمرير القائمة) */
+    var tp = null;
+    document.addEventListener('pointerdown', function (ev) {
+      var it = ev.target && ev.target.closest ? ev.target.closest('.ac .ac-it') : null;
+      if (!it) return;
+      ev.preventDefault();
+      if (ev.pointerType === 'touch') { tp = { k: +it.dataset.k, x: ev.clientX, y: ev.clientY }; return; }
+      window.acPick(+it.dataset.k);
+    }, true);
+    document.addEventListener('pointerup', function (ev) {
+      if (!tp || ev.pointerType !== 'touch') return;
+      var p = tp; tp = null;
+      if (Math.abs(ev.clientX - p.x) > 12 || Math.abs(ev.clientY - p.y) > 12) return;
+      var it = ev.target && ev.target.closest ? ev.target.closest('.ac .ac-it') : null;
+      if (it && +it.dataset.k === p.k) { ev.preventDefault(); window.acPick(p.k); }
+    }, true);
+    /* Enter في كشف الرفع: ينتقل للخانة التي بجانبه */
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' || ev.defaultPrevented || ev.isComposing || ev.shiftKey || ev.altKey || ev.ctrlKey) return;
+      var el = ev.target; if (!el || !el.matches || !el.matches('#gbody input[data-k],#gbody select[data-k]')) return;
+      if (AC.inp && live(AC.inp) === el && AC.el && !AC.el.hidden && AC.i >= 0) return;   /* القائمة مفتوحة: Enter يختار المورد (ثم ينتقل) */
+      ev.preventDefault(); ev.stopPropagation();
+      next(where(el));
+    }, true);
+  }
+  var iv = setInterval(function () { if (ready()) { clearInterval(iv); boot(); } }, 200);
+})();
+
+/* ===== استجابة الضغطة الأولى: لا يُعاد رسم الشاشة أثناء ضغط المستخدم على زر =====
+   التحديث اللحظي (وصول بيانات من الأجهزة الأخرى) كان يعيد رسم الأزرار بين لحظة الضغط ولحظة الرفع،
+   فيضيع الضغط ويحتاج المستخدم للضغط مرتين أو ثلاثاً. الآن يُؤجَّل الرسم حتى يرفع إصبعه أو يفلت الزر. */
+(function () {
+  'use strict';
+  var down = 0, q = {}, order = [], safety = null;
+  var NAMES = ['renderShell', 'render', 'renderHome', 'refreshRequests', 'renderMoves', 'drawMoves', 'renderPlan', 'upBar', 'chatBadge'];
+  function flush() {
+    down = 0; clearTimeout(safety);
+    var L = order; order = []; var Q = q; q = {};
+    L.forEach(function (n) { try { window[n].__orig.apply(null, Q[n]); } catch (e) {} });
+  }
+  function wrap(n) {
+    var f = window[n];
+    if (typeof f !== 'function' || f.__press) return;
+    var g = function () {
+      if (down) { if (!(n in q)) order.push(n); q[n] = arguments; return; }
+      return f.apply(this, arguments);
+    };
+    try { Object.keys(f).forEach(function (k) { g[k] = f[k]; }); } catch (e) {}
+    g.__press = 1; g.__orig = f;
+    window[n] = g;
+  }
+  function hookAll() { NAMES.forEach(wrap); }
+  document.addEventListener('pointerdown', function (ev) {
+    if (ev.button > 0) return;
+    hookAll();
+    down = 1; clearTimeout(safety);
+    safety = setTimeout(flush, 1500);   /* ضغط مطوّل: لا يُؤجَّل التحديث أكثر من ثانية ونصف */
+  }, true);
+  function up() { if (!down) return; setTimeout(flush, 0); }
+  document.addEventListener('pointerup', up, true);
+  document.addEventListener('pointercancel', up, true);
+  window.addEventListener('blur', up);
+  /* الدوال قد تُستبدل لاحقاً بوحدات أخرى: يُعاد ربطها دورياً */
+  setTimeout(hookAll, 3000); setInterval(hookAll, 15000);
 })();
