@@ -2119,3 +2119,37 @@ TAMM.cols.indexOf('t_hb') < 0 && TAMM.cols.push('t_hb', 't_err');
   }
   G.staleMoves_ = staleMoves_;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* ===== حذف مستخدم / حذف مورد ===== */
+function deleteUser(e, username) {
+  const a = auth_(e, ['admin']);
+  return withLock_(function () {
+    const un = String(username || '').trim().toLowerCase(), U = rows_('users'), u = U.find(function (x) { return x.username === un; });
+    if (!u) throw new Error('المستخدم غير موجود.');
+    if (un === a.username) throw new Error('لا يمكنك حذف حسابك وأنت داخل به.');
+    const owner = ownerName_();
+    if (owner && un === owner) throw new Error('لا يمكن حذف حساب مالك النظام.');
+    const isAdmin = function (x) { return (x._role || x.role) === 'admin' && x.active === 'نعم'; };
+    if (isAdmin(u) && U.filter(isAdmin).length <= 1) throw new Error('لا يمكن حذف آخر مدير للنظام.');
+    TAMM.remove('t_users', u._r);
+    try { TAMM.kvSet('props', devKey_(un), null); } catch (x) {}
+    log_(a, '', 'حذف مستخدم', un + ' — ' + (u.fullName || ''));
+    TAMM.flush();
+    return rows_('users').filter(function (p) { return p.username !== owner || a.username === owner; }).map(adminUser_);
+  });
+}
+function deleteVendor(e, key) {
+  const a = auth_(e, ['admin', 'officer', 'accmgr']);
+  return withLock_(function () {
+    const v = rows_('vendors').find(function (x) { return x.key === String(key || ''); });
+    if (!v) throw new Error('المورد غير موجود.');
+    const open = rows_('transfers').filter(function (t) { return t.vendorKey === v.key && [ST.PAID, ST.DONE, ST.CANC].indexOf(t.status) < 0; });
+    if (open.length) throw new Error('لا يمكن حذف المورد وله ' + open.length + ' طلب تحويل مفتوح (' + open.slice(0, 3).map(function (t) { return t.id; }).join('، ') + '). أكمل الطلبات أو ألغها أولاً.');
+    touch_('vendors');
+    TAMM.remove('t_vendors', v._r);
+    log_(a, '', 'حذف مورد', v.key + ' — ' + v.name + (v.iban ? ' — ' + v.iban : ''));
+    TAMM.flush();
+    return vendorsOut_();
+  });
+}
+API_FNS.deleteUser = 1; API_FNS.deleteVendor = 1;

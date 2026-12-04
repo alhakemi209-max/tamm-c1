@@ -3332,3 +3332,73 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   /* الدوال قد تُستبدل لاحقاً بوحدات أخرى: يُعاد ربطها دورياً */
   setTimeout(hookAll, 3000); setInterval(hookAll, 15000);
 })();
+
+/* ===== زر الحذف في نافذتي المستخدم والمورد + إجمالي أرصدة الفروع ===== */
+(function () {
+  'use strict';
+  function addDel(form, id, label, fn) {
+    var acts = form.querySelector('.acts'); if (!acts || form.querySelector('#' + id)) return;
+    var b = document.createElement('button'); b.type = 'button'; b.id = id; b.className = 'btn danger'; b.textContent = label; b.style.marginInlineStart = 'auto';
+    acts.appendChild(b);
+    b.onclick = function () {
+      if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'تأكيد الحذف نهائياً'; setTimeout(function () { if (b.isConnected) { delete b.dataset.ok; b.textContent = label; } }, 5000); return; }
+      busy(b, true);
+      fn().catch(function (e) {
+        busy(b, false); delete b.dataset.ok; b.textContent = label;
+        var er = form.querySelector('.err'); if (er) { er.textContent = e.message; er.hidden = false; } else toast(e.message, true);
+      });
+    };
+  }
+  function hook() {
+    if (typeof window.userForm !== 'function' || typeof window.vendorForm !== 'function') return false;
+    if (!window.userForm._del) {
+      var uf = window.userForm;
+      window.userForm = function (t) {
+        var r = uf.apply(this, arguments);
+        try {
+          if (t && t.username && S.user && S.user.role === 'admin' && t.username !== S.user.username) addDel(document.querySelector('#uf'), 'ufDel', 'حذف المستخدم', function () {
+            return call('deleteUser', S.token, t.username).then(function (L) { S.users = L; closeModal(); toast('حُذف المستخدم ' + (t.fullName || t.username)); renderUsers(); });
+          });
+        } catch (e) {}
+        return r;
+      };
+      window.userForm._del = 1;
+    }
+    if (!window.vendorForm._del) {
+      var vf = window.vendorForm;
+      window.vendorForm = function (t, n) {
+        var r = vf.apply(this, arguments);
+        try {
+          if (t && t.key && canEditVendors()) addDel(document.querySelector('#vf'), 'vfDel', 'حذف المورد', function () {
+            return call('deleteVendor', S.token, t.key).then(function (L) { S.vendors = L; try { _ibIdx = null; _vIdx = null; } catch (e) {} closeModal(); toast('حُذف المورد ' + t.name); typeof n === 'function' ? n() : (S.view === 'vendors' && renderVendors()); });
+          });
+        } catch (e) {}
+        return r;
+      };
+      window.vendorForm._del = 1;
+    }
+    return true;
+  }
+  var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 300);
+
+  /* إجمالي أرصدة الفروع: لمن يرى كل الفروع أو أكثر من فرع */
+  function m2(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function total() {
+    try {
+      if (oneBr()) return;
+      var o = document.querySelector('#view .oh'); if (!o) return;
+      var bal = S.bal || {}, names = branchList().map(function (b) { return b.name; }), sum = 0, n = 0;
+      names.forEach(function (k) { var x = bal[k]; if (x && x.amount !== '' && x.amount != null && isFinite(Number(x.amount))) { sum += Number(x.amount); n++; } });
+      var el = o.querySelector('.oh-tot');
+      if (names.length < 2 || !n) { el && el.remove(); return; }
+      var html = '<span class="oh-tot-k"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V10a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14" r="1.2"/></svg>إجمالي أرصدة الفروع</span><b class="num' + (sum < 0 ? ' neg' : '') + '"><bdi dir="ltr">' + m2(sum) + '</bdi> <small>ر.س</small></b><span class="oh-tot-s">(' + n + ' من ' + names.length + ' فرع له رصيد مسجَّل)</span>';
+      var a = o.querySelector('.oh-a');
+      if (!el) { el = document.createElement('div'); el.className = 'oh-tot'; }
+      if (el.parentNode !== (a || o)) (a || o).appendChild(el);
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    } catch (e) {}
+  }
+  var q = 0;
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; total(); }, 150); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();
