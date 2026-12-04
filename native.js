@@ -676,18 +676,20 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     bar.querySelector('#upNow').onclick = function () { if (webNew) freshReload(); else location.reload(); };
     bar.querySelector('#upLater').onclick = function () { bar.remove(); bar = null; };
   }
-  /* بعد الدخول: يتحقق كل جهاز بنفسه عند الفتح ثم كل 10 دقائق، وينزّل التحديث في الخلفية */
-  var last = 0, running = false, webV = 0, webNew = 0;
+  /* التحديث يصل ولا يُسأل عنه: كل جهاز يتحقق مرة واحدة عند الدخول، وأول جهاز يرى نسخة أحدث يعلن رقمها
+     في السحابة فتصل بقية الأجهزة لحظياً عبر المزامنة المفتوحة أصلاً — بلا أسئلة دورية */
+  var last = 0, running = false, webV = 0, webNew = 0, curV = 0, annV = 0, FAR = 6 * 3600 * 1000;
   function quiet() {
     var m = document.querySelector('#modal');
     var a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value;
     return (!m || m.hidden) && !typing;
   }
+  function announce(v) { v = Number(v) || 0; if (!v || v <= annV || !tok()) return; annV = v; call('updateSeen', tok(), v).catch(function () { annV = 0; }); }
   /* عند الرجوع للنظام من الخلفية وتحديث جاهز: يُطبَّق مباشرة إن لم يكن المستخدم في منتصف إدخال */
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
     if ((ready || webNew) && quiet()) { if (webNew) freshReload(); else location.reload(); return; }
-    last = 0; setTimeout(auto, 1500); setTimeout(webCheck, 1500);
+    if (Date.now() - last > FAR) { setTimeout(auto, 1500); setTimeout(webCheck, 1500); }
   });
   /* نسخة الآيفون والمتصفح: عامل خلفي يجلب أحدث الملفات دائماً */
   var swReg = null;
@@ -698,29 +700,70 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     var go = function () { location.replace(location.pathname + '?v=' + (webNew || Date.now()) + location.hash); };
     if (swReg && swReg.update) swReg.update().catch(function () {}).then(go); else go();
   }
-  /* نسخة الآيفون والمتصفح: فحص رقم النسخة المنشورة */
+  function webGot(v) { if (v > webV && webV) { webNew = v; if (quiet()) freshReload(); else banner(); } }
+  /* نسخة الآيفون والمتصفح: رقم النسخة المنشورة يُقرأ مرة عند الفتح */
+  var webAt = 0;
   function webCheck() {
     if (isApp() || !/^https?:/.test(location.protocol) || webNew) return;
+    webAt = Date.now();
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       var v = j && Number(j.v) || 0;
       if (!v) return;
       if (!webV) { webV = v; return; }
-      if (v > webV) { webNew = v; if (quiet()) freshReload(); else banner(); }
+      webGot(v);
     }).catch(function () {});
   }
-  webCheck(); setInterval(webCheck, 3 * 60 * 1000);
-  function auto() {
-    if (!isApp() || running || !tok() || Date.now() - last < 10 * 60 * 1000) return;
-    running = true; last = Date.now();
-    call('updateInfo', tok()).then(function (i) {
-      if (!i.url) return;
-      return check(i.url).then(function (c) {
-        if (!c.newer) return;
-        return apply(i.url).then(function (r) { ready = r.v; banner(); draw(); });
-      });
-    }).catch(function () {}).then(function () { running = false; });
+  webCheck();
+  /* التحديث على مرحلتين: الأجهزة تنتظر حتى تعمل النسخة الجديدة على جهاز مدير النظام دون أعطال (أو تمر 24 ساعة) */
+  var HOLD = 24 * 3600 * 1000, heldV = 0;
+  function hold(i, latest) { return !!i && !i.admin && latest > (Number(i.ok) || 0) && !(Number(i.at) && Date.now() - Number(i.at) >= HOLD); }
+  function fetchApply(url, i) {
+    return check(url).then(function (c) {
+      curV = Number(c.current) || curV; window.__tammVer = curV;
+      var latest = Number(c.latest) || 0;
+      announce(Math.max(latest, curV));
+      if (!c.newer) { heldV = 0; return; }
+      if (hold(i, latest)) { if (heldV !== latest) { heldV = latest; draw(); } return; }
+      heldV = 0;
+      return apply(url).then(function (r) { ready = r.v; banner(); draw(); });
+    });
   }
-  setInterval(auto, 5000);
+  /* جهاز المدير: بعد دقيقة من العمل على النسخة دون أي عطل، يؤكدها فتنطلق لبقية الأجهزة */
+  var confT = null;
+  function confirmLater(i) {
+    if (!i || !i.admin || confT) return;
+    confT = setTimeout(function () {
+      confT = null;
+      var v = isApp() ? curV : webV;
+      if (!tok() || !v || window.__tammErrN || ready || webNew) return;
+      call('updateInfo', tok()).then(function (j) { if (j.admin && v > (Number(j.ok) || 0)) return call('updateConfirm', tok(), v).then(draw); }).catch(function () {});
+    }, 60000);
+  }
+  function auto() {
+    if (!isApp() || running || !tok()) return;
+    running = true; last = Date.now();
+    var inf = null;
+    call('updateInfo', tok()).then(function (i) { inf = i; if (i.url) return fetchApply(i.url, i); }).catch(function () {}).then(function () {
+      running = false;
+      if (!curV) Promise.resolve(nat('appVersion')).then(function (v) { curV = Number(v && v.current) || 0; window.__tammVer = curV; confirmLater(inf); }).catch(function () {});
+      else confirmLater(inf);
+    });
+  }
+  /* متابعة محلية خفيفة (لا تلمس السحابة): هل أعلن جهاز آخر عن نسخة أحدث؟ */
+  var first = false;
+  function watch() {
+    if (!tok()) { first = false; return; }
+    if (!first) { first = true; if (isApp()) auto(); else if (webV) { window.__tammVer = webV; announce(webV); call('updateInfo', tok()).then(confirmLater).catch(function () {}); } return; }
+    if (running || ready || webNew) return;
+    call('updateInfo', tok()).then(function (i) {
+      var v = Number(i.v) || 0;
+      if (!v) return;
+      if (!isApp()) { if (webV && v > webV && Date.now() - webAt > 60000) { webAt = Date.now(); fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { var n = j && Number(j.v) || 0; if (n) webGot(n); }).catch(function () {}); } return; }
+      if (heldV && hold(i, heldV)) return;
+      if (curV && v > curV && i.url && Date.now() - last > (heldV ? 5000 : 60000)) { running = true; last = Date.now(); fetchApply(i.url, i).catch(function () {}).then(function () { running = false; }); }
+    }).catch(function () {});
+  }
+  setInterval(watch, 20000); setTimeout(watch, 4000);
 
   window.updCard = function () {
     return '<div class="card" id="upCard"><h3 class="sec-t" style="font-size:14px">تحديث النظام</h3><div id="upBody"><div class="hint">…</div></div></div>';
@@ -732,7 +775,9 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       var i = r[0], v = r[1], html = '';
       if (!isApp()) html += '<p class="sec-s">نسخة المتصفح والآيفون تتحدث تلقائياً عند فتحها.</p>';
       else {
-        html += '<p class="sec-s">رقم النسخة على هذا الجهاز: <b>' + h(v && v.current || '—') + '</b>' + (ready ? ' — نزل التحديث ' + h(ready) + ' وينتظر التطبيق' : '') + '. التحديثات تنزل تلقائياً عند فتح النظام، ويمكنك التحقق الآن.</p>';
+        html += '<p class="sec-s">رقم النسخة على هذا الجهاز: <b>' + h(v && v.current || '—') + '</b>' + (ready ? ' — نزل التحديث ' + h(ready) + ' وينتظر التطبيق' : '') + '. التحديثات تصل تلقائياً لكل الأجهزة فور نزولها، ويمكنك التحقق الآن.</p>';
+        if (heldV && hold(i, heldV)) html += '<div class="hint" style="margin-bottom:8px">يوجد تحديث جديد (النسخة ' + h(heldV) + ') يُتأكد منه الآن على جهاز مدير النظام، ويصل هذا الجهاز تلقائياً بعد ذلك.</div>';
+        if (i.admin && Number(i.v)) html += '<div class="hint" style="margin-bottom:8px">' + (Number(i.ok) >= Number(i.v) ? 'النسخة ' + h(i.v) + ' مؤكدة ومتاحة لكل الأجهزة.' : 'النسخة ' + h(i.v) + ' تُجرَّب على جهازك أولاً — تنطلق لبقية الأجهزة بعد دقيقة من عملها هنا دون أعطال.') + '</div>';
         html += i.url ? '<button type="button" class="btn primary" id="upGo">' + (ready ? 'تطبيق التحديث الآن' : 'تحقق من التحديث') + '</button>' : '<div class="hint">لم يُضبط رابط التحديث بعد' + (i.admin ? '.' : '، يضبطه مدير النظام.') + '</div>';
       }
       if (i.admin) {
@@ -767,6 +812,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     call('updateInfo', tok()).then(function (i) {
       return check(i.url).then(function (c) {
         if (!c.newer) { t.disabled = false; msg('النظام محدّث، لا يوجد تحديث جديد (النسخة ' + c.current + ').'); return; }
+        if (hold(i, Number(c.latest) || 0)) { heldV = Number(c.latest) || 0; t.disabled = false; msg('يوجد تحديث جديد (النسخة ' + c.latest + ') يُتأكد منه الآن على جهاز مدير النظام، ويصل هذا الجهاز تلقائياً بعد ذلك.'); return; }
         msg('جارٍ تنزيل التحديث ' + c.latest + '…');
         return apply(i.url).then(function (r) { ready = r.v; msg('تم تنزيل التحديث، جارٍ التطبيق…'); setTimeout(function () { location.reload(); }, 600); });
       });
@@ -1559,6 +1605,8 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     ['push', /^الإشعارات خارج/, 'الإشعارات خارج التطبيق', '', 'send'],
     ['archive', /^أرشيف/, 'أرشيف السجلات القديمة', '', 'warehouse'],
     ['update', /^تحديث النظام/, 'تحديث النظام', '', 'upload'],
+    ['devices', /^الأجهزة والاستهلاك/, 'الأجهزة والاستهلاك', 'نسخة كل جهاز وآخر ظهور، واستهلاك اليوم', 'users'],
+    ['errors', /^سجل الأعطال/, 'سجل الأعطال', 'أخطاء المستخدمين تصلك هنا', 'file'],
     ['license', /^الترخيص/, 'الترخيص', '', 'crown']
   ];
   function setWrap() {
@@ -2740,11 +2788,12 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       host.innerHTML = '<div class="ib-top"><span class="ib-ic">' + FOLD + '</span><span class="ib-tx"><b>السحب التلقائي مفعّل' + (IB.busy ? ' — <span class="spin"></span> جارٍ السحب…' : '') + '</b><small>يراقب ' + sum + '</small>' +
         (IB.last ? '<small>آخر سحب ' + ago(IB.last.t) + ': ' + IB.last.n + ' إيصال' + (IB.last.done ? ' — سُجّل ' + IB.last.done + ' تلقائياً' : '') + (IB.last.rev ? ' — ' + IB.last.rev + ' للمراجعة' : '') + (IB.last.dup ? ' — ' + IB.last.dup + ' مرفوع مسبقاً' : '') + '</small>' : '') + '</span>' +
         '<label class="ib-sw" title="الإيصالات المطابقة للطلب (المورد والمبلغ والفرع) تُسجّل وتوزّع على الفروع بدون ضغط «اعتماد»"><input type="checkbox" id="ibAuto"' + (auto() ? ' checked' : '') + '><span>اعتماد المطابق تلقائياً</span></label>' +
-        '<button class="btn ghost sm" id="ibList" type="button">المجلدات ' + (IB.open ? '▴' : '▾') + '</button><button class="btn primary sm" id="ibPick" type="button">+ إضافة مجلد</button></div>' +
+        '<button class="btn ghost sm" id="ibLog" type="button">سجل الجلب</button><button class="btn ghost sm" id="ibList" type="button">المجلدات ' + (IB.open ? '▴' : '▾') + '</button><button class="btn primary sm" id="ibPick" type="button">+ إضافة مجلد</button></div>' +
         (IB.open ? '<div class="ib-list">' + D.map(function (d, i) { return '<div class="ib-row' + (d.exists ? '' : ' miss') + '"><span class="ib-p" dir="ltr" title="' + e2(d.path) + '">' + e2(d.path) + '</span><small>' + (d.exists ? (d.subs ? 'ومجلداته الفرعية (' + d.subs + ')' : '') : 'غير موجود') + '</small><button type="button" class="ib-x" data-ibx="' + i + '" aria-label="إزالة المجلد">×</button></div>'; }).join('') +
           '<div class="ib-note">يُسحب فقط ما يُحفظ بعد إضافة المجلد — الإيصالات السابقة فيه تبقى كما هي. يشمل المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع). الإيصال يبقى في مجلده كما هو بعد التسجيل، ولا يُسحب مرة ثانية.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
       $('#ibAuto').onchange = function () { try { localStorage.setItem(AUTO_K, this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? 'الإيصالات المطابقة تُسجّل تلقائياً' : 'الإيصالات تُسحب وتنتظر ضغطك «اعتماد وتسجيل»'); };
       $('#ibList').onclick = function () { IB.open = !IB.open; paint(); };
+      $('#ibLog').onclick = logOpen;
       host.querySelectorAll('[data-ibx]').forEach(function (b) { b.onclick = async function () { var d = D[Number(b.dataset.ibx)]; if (!d) return; try { await nat('inboxRemove', d.path); } catch (e) {} await status(); toast('أُزيل المجلد من السحب التلقائي'); }; });
       var off = $('#ibOff'); off && (off.onclick = async function () { if (!off.dataset.ok) { off.dataset.ok = 1; off.textContent = 'تأكيد الإيقاف'; return; } try { await nat('inboxRemove', ''); } catch (e) {} IB.open = false; await status(); toast('أُوقف السحب التلقائي'); });
     }
@@ -2755,6 +2804,56 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     };
   }
   /* الإيصال المسجَّل يبقى في مجلده كما هو (مجلد كل فرع يبقى أرشيفه)، ويُحفظ هنا أنه سُحب حتى لا يُسحب مرة أخرى */
+  /* سجل الجلب: كل ملف سُحب من المجلدات وحالته وسببها (محفوظ على هذا الكمبيوتر) */
+  var LOG_K = 'tamm_inbox_log', LOG = null; IB.src = {};
+  function logAll() { if (!LOG) { try { LOG = JSON.parse(localStorage.getItem(LOG_K) || '[]'); } catch (e) { LOG = []; } Array.isArray(LOG) || (LOG = []); } return LOG; }
+  function logSave() { try { var L = logAll(); L.length > 500 && L.splice(0, L.length - 500); localStorage.setItem(LOG_K, JSON.stringify(L)); } catch (e) {} }
+  function logSet(h, path, st, x) {
+    var L = logAll(), it = null;
+    for (var i = L.length - 1; i >= 0; i--) if (L[i].h === h) { it = L[i]; break; }
+    if (!it) { var p = String(path || ''), k = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')); it = { h: h, t: Date.now(), name: k >= 0 ? p.slice(k + 1) : p, dir: k >= 0 ? p.slice(0, k) : '' }; L.push(it); }
+    it.st = st; it.x = String(x || '').slice(0, 220); it.u = Date.now();
+  }
+  function logOf(r) {
+    if (r.result === 'done') return ['ok', r.requestId ? 'سُجّل على الطلب ' + r.requestId : 'سُجّل في حوالات الفرع (بدون طلب)'];
+    if (r.status === 'dup') return ['dup', 'مكرر: نفس إيصال سبق سحبه أو رفعه — لم يُسجّل مرة ثانية'];
+    if (r.result) return ['bad', 'رُفض: ' + r.result];
+    if (r.status === 'unread') return ['bad', 'تعذّرت قراءة بيانات الإيصال — راجعه في «مطابقة الإيصالات»'];
+    if (r.status === 'none') return ['wait', 'لا يوجد طلب مطابق — ينتظر مراجعتك'];
+    if (r.status === 'check') return ['wait', 'يحتاج مراجعة' + (r.why && r.why.length ? ': ' + r.why.join('، ') : '')];
+    if (r.status === 'ok') return ['wait', 'مطابق للطلب ' + (r.requestId || '') + ' — ينتظر الاعتماد'];
+    if (r.status === 'in') return ['wait', 'حوالة واردة — تنتظر الاعتماد'];
+    if (r.status === 'pair') return ['wait', 'الطرف الثاني لتحويل بين فرعين'];
+    return ['wait', 'ينتظر المراجعة'];
+  }
+  function logSync() {
+    var ch = false;
+    var cnt = {};
+    (S.rc || []).forEach(function (r) {
+      if (!r.hash || !IB.src[r.hash]) return;
+      var k = cnt[r.hash] = (cnt[r.hash] || 0) + 1, path = IB.src[r.hash][k - 1]; if (!path) return;
+      var o = logOf(r); logSet(r.hash + '#' + k, path, o[0], o[1]); ch = true;
+    });
+    ch && logSave();
+  }
+  function logOpen() {
+    var L = logAll().slice().reverse(), q = '', f = '';
+    var NM = { ok: 'سُجّل', dup: 'مكرر', wait: 'ينتظر', bad: 'لم يُسجّل' };
+    function dt(t) { var d = new Date(t), p = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+    function body() {
+      var R = L.filter(function (x) { return (!f || x.st === f) && (!q || (x.name + ' ' + x.dir + ' ' + x.x).toLowerCase().indexOf(q) >= 0); });
+      return R.length ? R.slice(0, 300).map(function (x) { return '<div class="ibl-r"><span class="ibl-s ' + e2(x.st) + '">' + (NM[x.st] || '') + '</span><div class="ibl-m"><b dir="auto">' + e2(x.name) + '</b><small>' + e2(x.x) + '</small><small class="ibl-d"><span dir="ltr">' + e2(x.dir) + '</span> · <span class="num">' + dt(x.t) + '</span></small></div></div>'; }).join('') : '<div class="empty"><b>لا توجد ملفات بهذه التصفية</b></div>';
+    }
+    function chips() { return [['', 'الكل'], ['ok', 'سُجّل'], ['wait', 'ينتظر'], ['dup', 'مكرر'], ['bad', 'لم يُسجّل']].map(function (c) { var n = c[0] ? L.filter(function (x) { return x.st === c[0]; }).length : L.length; return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-iblf="' + c[0] + '">' + c[1] + '<span class="c num">' + n + '</span></button>'; }).join(''); }
+    openModal('<div class="sh-head"><div><h3>سجل الجلب من المجلدات</h3><div class="m">كل ملف سُحب على هذا الكمبيوتر وحالته — آخر 500 ملف</div></div><button class="x" data-close type="button">×</button></div><div class="sh-body"><input class="field" id="iblQ" type="search" placeholder="بحث باسم الملف أو المجلد أو رقم الطلب…"><div class="chips" id="iblC" style="margin:10px 0"></div><div id="iblL"></div></div>');
+    function draw() {
+      $('#iblC').innerHTML = chips(); $('#iblL').innerHTML = body();
+      document.querySelectorAll('#iblC [data-iblf]').forEach(function (b) { b.onclick = function () { f = b.dataset.iblf; draw(); }; });
+    }
+    $('#iblQ').oninput = function () { q = this.value.trim().toLowerCase(); $('#iblL').innerHTML = body(); };
+    draw();
+  }
+  window.tammInboxLog = { all: logAll, set: logSet, of: logOf, open: logOpen };
   var DONE_K = 'tamm_inbox_done', DONE = null;
   function fkey(f) { var s = String(f.path).toLowerCase() + '|' + f.size + '|' + f.mtime, h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + s.length.toString(36); }
   function doneSet() { if (!DONE) { DONE = {}; try { (localStorage.getItem(DONE_K) || '').split(',').forEach(function (k) { k && (DONE[k] = 1); }); } catch (e) {} } return DONE; }
@@ -2778,9 +2877,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var files = [], hs = {};
       for (var i = 0; i < fresh.length; i++) {
         var f = fresh[i]; IB.seen[f.path + '|' + f.size + '|' + f.mtime] = 1;
-        try { var x = await toFile(f); if (!x) continue; files.push(x.file); IB.path[x.hash] = fkey(f); hs[x.hash] = 1; } catch (e) {}
+        try { var x = await toFile(f); if (!x) { logSet('f:' + fkey(f), f.path, 'bad', 'تعذّرت قراءة الملف من المجلد'); continue; } files.push(x.file); IB.path[x.hash] = fkey(f); (IB.src[x.hash] = IB.src[x.hash] || []).push(f.path); hs[x.hash] = 1; } catch (e) { logSet('f:' + fkey(f), f.path, 'bad', 'تعذّرت قراءة الملف من المجلد'); }
       }
-      if (!files.length) return;
+      if (!files.length) { logSave(); return; }
       var tmp = null;
       if (!$('#rcOut')) { tmp = document.createElement('div'); tmp.id = 'rcOut'; tmp.hidden = true; document.body.appendChild(tmp); }
       try { await addReceipts(files); } finally { tmp && tmp.remove(); }
@@ -2796,6 +2895,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         done = await applyAuto(ok);
       }
       var rev = mine.filter(function (r) { return !r.result && r.status !== 'dup'; }).length;
+      try { logSync(); } catch (e) {}
       IB.last = { t: Date.now(), n: files.length, done: done, rev: rev, dup: dups.length };
       try { S.view === 'match' && drawReceipts(); } catch (e) {}
       toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' على طلباته' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : ''), !done && !rev);
@@ -2830,7 +2930,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function hook() {
     if (typeof window.renderMatch !== 'function' || typeof window.applyReceipts !== 'function') return false;
     if (!window.renderMatch._ib) { var rm = window.renderMatch; window.renderMatch = function () { var r = rm.apply(this, arguments); try { paint(); } catch (e) {} return r; }; window.renderMatch._ib = 1; }
-    if (!window.applyReceipts._ib) { var ap = window.applyReceipts; window.applyReceipts = async function () { var r = await ap.apply(this, arguments); try { await moveDone(); } catch (e) {} return r; }; window.applyReceipts._ib = 1; }
+    if (!window.applyReceipts._ib) { var ap = window.applyReceipts; window.applyReceipts = async function () { var r = await ap.apply(this, arguments); try { logSync(); } catch (e) {} try { await moveDone(); } catch (e) {} return r; }; window.applyReceipts._ib = 1; }
     return true;
   }
   window.tammInboxPing = function () { IB.ready && tick(); };
@@ -2855,4 +2955,228 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var w = setInterval(function () { if (caps() && can()) { clearInterval(w); boot(); } }, 2000);
   }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
+})();
+
+/* ===== القوائم الطويلة: تُرسم على دفعات بدل آلاف الصفوف مرة واحدة (سرعة الجوال مع تراكم البيانات) ===== */
+(function () {
+  'use strict';
+  function base(key) { var m = window.innerWidth < 760; return String(key).indexOf('b:') === 0 ? (m ? 25 : 60) : (m ? 80 : 200); }
+  function cap(key) { try { return (S._cap && S._cap[key]) || base(key); } catch (e) { return base(key); } }
+  var idSet = null, idSrc = null;
+  window.tIdSet = function () { if (idSrc !== S.data) { idSrc = S.data; idSet = new Set((S.data || []).map(function (t) { return t.id; })); } return idSet; };
+  window.capRows = function (rows, key) { var n = cap(key); return rows.length > n + 20 ? rows.slice(0, n) : rows; };
+  window.moreBtn = function (rows, key) {
+    var n = cap(key);
+    if (rows.length <= n + 20) return '';
+    var k = String(key).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+    return '<button type="button" class="btn ghost more-rows" data-more="' + k + '">عرض المزيد — باقي ' + (rows.length - n) + '</button>';
+  };
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-more]') : null;
+    if (!b) return;
+    try {
+      var key = b.getAttribute('data-more'), y = window.scrollY;
+      S._cap = S._cap || {}; S._cap[key] = cap(key) + (window.innerWidth < 760 ? 160 : 400);
+      if (key.indexOf('mv') === 0 && typeof window.drawMoves === 'function') window.drawMoves(); else if (typeof refreshRequests === 'function') refreshRequests();
+      window.scrollTo(0, y);
+    } catch (e) {}
+  });
+})();
+
+/* ===== fix54: حماية التعديل المتزامن، سجل الأعطال، الأجهزة والاستهلاك، الإيصالات المعلّقة، الأسماء المتعلَّمة ===== */
+(function () {
+  'use strict';
+  var iv = setInterval(function () { var ok = false; try { ok = typeof window.call === 'function' && typeof S !== 'undefined' && !!S; } catch (e) {} if (ok) { clearInterval(iv); boot54(); } }, 150);
+  function boot54() {
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function tok() { try { return typeof S !== 'undefined' && S && S.token || ''; } catch (e) { return ''; } }
+  function role() { try { return S.user && (S.user._role || S.user.role) || ''; } catch (e) { return ''; } }
+  function remote() { try { return !!API; } catch (e) { return false; } }
+  var call0 = window.call;
+
+  /* ---------- سجل الأعطال: يُلتقط الخطأ ويُرسل لمدير النظام ---------- */
+  var EQ_K = 'tamm_errq', ED_K = 'tamm_errd', seenMsg = {};
+  window.__tammErrN = 0;
+  function day() { return new Date().toISOString().slice(0, 10); }
+  function noise(m) { return !m || /ResizeObserver|Script error\.?$|Failed to fetch|Load failed|NetworkError|تعذّر الاتصال|AbortError|NotAllowedError|The operation was aborted|interrupted by|play\(\) request/i.test(m); }
+  function queue() { try { var q = JSON.parse(localStorage.getItem(EQ_K) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function capture(msg, where) {
+    try {
+      msg = String(msg || '').slice(0, 400);
+      if (noise(msg)) return;
+      window.__tammErrN++;
+      if (seenMsg[msg]) return; seenMsg[msg] = 1;
+      var d = (localStorage.getItem(ED_K) || '').split('|'), n = d[0] === day() ? Number(d[1]) || 0 : 0;
+      if (n >= 15) return;
+      localStorage.setItem(ED_K, day() + '|' + (n + 1));
+      var q = queue(); var v = ''; try { v = S.view || ''; } catch (e) {}
+      q.push({ msg: msg, where: where || v, v: window.__tammVer || '', t: Date.now() });
+      localStorage.setItem(EQ_K, JSON.stringify(q.slice(-20)));
+      setTimeout(flushErr, 3000);
+    } catch (e) {}
+  }
+  window.tammErr = capture;
+  var sending = false;
+  function flushErr() {
+    if (sending || !tok() || remote()) return;
+    var q = queue(); if (!q.length) return;
+    sending = true;
+    call0('errReport', tok(), q).then(function () { try { localStorage.removeItem(EQ_K); } catch (e) {} sending = false; }, function () { sending = false; });
+  }
+  window.addEventListener('error', function (ev) {
+    if (ev && ev.target && ev.target !== window && ev.target.tagName) return;   /* صورة أو ملف لم يُحمَّل: ليس عطلاً برمجياً */
+    var f = ev && ev.filename ? String(ev.filename).split('/').pop().split('?')[0] + ':' + (ev.lineno || 0) : '';
+    capture((ev && ev.message || 'خطأ') + (f ? ' @ ' + f : ''));
+  }, true);
+  window.addEventListener('unhandledrejection', function (ev) {
+    var r = ev && ev.reason, msg = r && r.message || String(r || '');
+    if (!(r && /^(TypeError|ReferenceError|RangeError|SyntaxError)$/.test(r.name || '')) && !BUG.test(msg)) return;   /* رسائل النظام للمستخدم ليست أعطالاً */
+    capture((r && r.name ? r.name + ': ' : '') + msg + (r && r.stack ? ' @ ' + String(r.stack).split('\n').slice(1, 2).join('').trim().slice(0, 120) : ''));
+  });
+  var BUG = /is not a function|is not defined|Cannot read prop|Cannot set prop|undefined is not|null is not|Unexpected token|Maximum call stack|is not iterable|Cannot access/;
+
+  /* ---------- منع تضارب التعديل: قبل أي إجراء على طلب يُتحقق أنه لم يتغيّر منذ عُرض ---------- */
+  var GUARD = { resubmitTransfer: 1, markPaid: 1, cancelTransfer: 1, returnTransfer: 1, rejectApproval: 1, approveTransfer: 1, startTransfer: 1, confirmReceipt: 1, unlinkReceipt: 1 };
+  var seen = {};
+  function modalOpen() { var m = document.querySelector('#modal'); return !!m && !m.hidden; }
+  function baseOf(fn, id) {
+    try {
+      if (fn === 'resubmitTransfer' && S.edit && S.edit.id === id && S.edit.fp != null) return S.edit.fp;
+      if (modalOpen() && seen[id] != null) return seen[id];
+      var t = (S.data || []).find(function (x) { return x.id === id; });
+      return t && t.fp != null ? t.fp : null;
+    } catch (e) { return null; }
+  }
+  function hookDetails() {
+    if (typeof window.openDetails !== 'function' || window.openDetails._fp) return;
+    var od = window.openDetails;
+    window.openDetails = function (id) {
+      try { var t = (S.data || []).find(function (x) { return x.id === id; }); if (t && t.fp != null) seen[id] = t.fp; } catch (e) {}
+      return od.apply(this, arguments);
+    };
+    window.openDetails._fp = 1;
+  }
+  hookDetails(); document.addEventListener('DOMContentLoaded', hookDetails); setTimeout(hookDetails, 1500);
+  function run(fn, args) {
+    var p = call0.apply(window, [fn].concat(args));
+    if (fn === 'getData') p = p.then(function (d) { try { if (d && d.stale) { S.stale = d.stale; setTimeout(staleDraw, 60); } else if (d && d.transfers) S.stale = null; } catch (e) {} return d; });
+    return p.catch(function (e) { try { if (e && BUG.test(e.message || '')) capture(e.message, 'call:' + fn); } catch (x) {} throw e; });
+  }
+  window.call = function (fn) {
+    var args = [].slice.call(arguments, 1);
+    if (!GUARD[fn] || remote() || !args[0]) return run(fn, args);
+    var ids = [].concat(args[1] || []).filter(function (x) { return typeof x === 'string'; });
+    var list = ids.map(function (id) { return { id: id, fp: baseOf(fn, id) }; }).filter(function (x) { return x.fp != null; });
+    if (!list.length) return run(fn, args);
+    return call0('editCheck', args[0], list).then(function () { return run(fn, args); }, function (e) {
+      var m = String(e && e.message || '');
+      if (m.indexOf('CONFLICT:') < 0) return run(fn, args);
+      m = m.slice(m.indexOf('CONFLICT:') + 9);
+      try {
+        var open = modalOpen() && ids.length === 1 && fn !== 'resubmitTransfer' ? ids[0] : '';
+        Promise.resolve(loadData(true)).then(function () {
+          try { if (open && (S.data || []).some(function (x) { return x.id === open; })) window.openDetails(open); else if (S.view !== 'edit') { modalOpen() && closeModal(); typeof render === 'function' && render(); } } catch (x) {}
+          try { toast(m, true); } catch (x) {}
+        }, function () {});
+      } catch (x) {}
+      throw new Error(m);
+    });
+  };
+
+  /* ---------- الاسم المتعلَّم من ربط يدوي سابق ---------- */
+  window.akaVendor = function (name) {
+    try {
+      var k = nameKeyV(String(name || '').replace(/[?؟]/g, '')); if (k.length < 4) return null;
+      var c = coreName(name);
+      var hit = (S.vendors || []).filter(function (v) { return (v.aka || []).some(function (a) { return nameKeyV(a) === k || (c.length >= 4 && coreName(a) === c); }); });
+      return hit.length === 1 ? hit[0] : null;
+    } catch (e) { return null; }
+  };
+
+  /* ---------- إيصالات بلا طلب منذ أكثر من يومين ---------- */
+  var SH_K = 'tamm_stale_hide';
+  function hidden() { try { var a = JSON.parse(localStorage.getItem(SH_K) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function staleLeft() { try { var st = S.stale; if (!st || !st.n) return []; var hd = {}; hidden().forEach(function (x) { hd[x] = 1; }); return (st.ids || []).filter(function (x) { return !hd[x]; }); } catch (e) { return []; } }
+  function staleDraw() {
+    try {
+      var old = document.querySelector('#staleBar'), v = S.view, ids = staleLeft();
+      if (!ids.length || (v !== 'home' && v !== 'requests' && v !== 'moves') || !/^(officer|admin)$/.test(role())) { old && old.remove(); return; }
+      var host = document.querySelector('#view'); if (!host) return;
+      var html = '<span class="sb-t"><b>' + ids.length + (ids.length === 1 ? ' إيصال' : ' إيصالات') + ' بلا طلب منذ أكثر من يومين</b><small>حوالات سُجّلت من إيصالاتها ولم تُربط بطلب — اربطها بطلبها أو صنّفها حتى لا تُنسى.</small></span>' +
+        (v === 'moves' ? '' : '<button type="button" class="btn primary sm" id="sbGo">عرض الحوالات</button>') + '<button type="button" class="btn ghost sm" id="sbHide">إخفاء</button>';
+      if (!old) { old = document.createElement('div'); old.id = 'staleBar'; old.className = 'stale-bar'; host.insertBefore(old, host.firstChild); }
+      else if (old.parentNode !== host || host.firstChild !== old) host.insertBefore(old, host.firstChild);
+      if (old._n !== ids.length + v) { old._n = ids.length + v; old.innerHTML = html; }
+      var g = old.querySelector('#sbGo'); g && (g.onclick = function () { try { S.mv && (S.mv.cat = 'vendor'); go('moves'); } catch (e) {} });
+      old.querySelector('#sbHide').onclick = function () { try { localStorage.setItem(SH_K, JSON.stringify(hidden().concat(ids).slice(-600))); } catch (e) {} old.remove(); };
+      var nk = 'tamm_stale_ntf', d = day();
+      if (localStorage.getItem(nk) !== d && window.ntfAdd) { localStorage.setItem(nk, d); ntfAdd([{ k: 'إيصالات بلا طلب', x: ids.length + ' إيصال مضى عليه أكثر من يومين دون ربطه بطلب', t: Date.now() }]); }
+    } catch (e) {}
+  }
+  window.staleDraw = staleDraw;
+  var sq = 0;
+  function startObs() { try { new MutationObserver(function () { if (!sq) { sq = 1; setTimeout(function () { sq = 0; staleDraw(); sysDraw(); }, 120); } }).observe(document.querySelector('#view') || document.body, { childList: true }); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', startObs) : startObs();
+
+  /* ---------- نبض الجهاز (النسخة وآخر ظهور والاستهلاك) + تنبيه الاستهلاك للمدير ---------- */
+  function beat() { if (!tok() || remote()) return; call0('hbBeat', tok(), { v: window.__tammVer || 0 }).catch(function () {}); flushErr(); }
+  var useBar = null;
+  function useCheck() {
+    if (!tok() || remote() || role() !== 'admin') return;
+    call0('devOverview', tok(), true).then(function (o) {
+      var u = o && o.usage; if (!u) return;
+      var k = 'tamm_use_warn';
+      if (u.pct < 80 || localStorage.getItem(k) === u.day || useBar) return;
+      localStorage.setItem(k, u.day);
+      useBar = document.createElement('div'); useBar.className = 'use-warn'; useBar.setAttribute('dir', 'rtl');
+      useBar.innerHTML = '<span><b>استهلاك اليوم من السحابة وصل ' + u.pct + '%</b> من الحد المجاني (قراءات ' + u.r.toLocaleString('en') + ' من ' + u.maxR.toLocaleString('en') + '، كتابات ' + u.w.toLocaleString('en') + ' من ' + u.maxW.toLocaleString('en') + '). عند بلوغ الحد تتوقف المزامنة حتى اليوم التالي — يُنصح بترقية حساب السحابة.</span><button type="button" class="btn ghost sm">حسناً</button>';
+      document.body.appendChild(useBar);
+      useBar.querySelector('button').onclick = function () { useBar.remove(); useBar = null; };
+    }).catch(function () {});
+  }
+  var started = '';
+  setInterval(function () {
+    var t = tok();
+    if (!t) { started = ''; return; }
+    if (started !== t) { started = t; setTimeout(beat, 9000); setTimeout(useCheck, 40000); }
+  }, 5000);
+  setInterval(beat, 10 * 60000); setInterval(useCheck, 60 * 60000);
+
+  /* ---------- بطاقتا «الأجهزة والاستهلاك» و«سجل الأعطال» في الإعدادات (لمدير النظام) ---------- */
+  window.sysCards = function () {
+    if (role() !== 'admin' || remote()) return '';
+    return '<div class="card" id="sysDev"><h3 class="sec-t" style="font-size:14px">الأجهزة والاستهلاك</h3><p class="sec-s">كل جهاز فتح النظام: مستخدمه ونسخته وآخر ظهور له، واستهلاك اليوم من السحابة.</p><div id="sysDevB"><div class="hint">…</div></div></div>' +
+      '<div class="card" id="sysErr"><h3 class="sec-t" style="font-size:14px">سجل الأعطال</h3><p class="sec-s">أي خطأ برمجي يظهر عند أي مستخدم يصل هنا تلقائياً.</p><div id="sysErrB"><div class="hint">…</div></div></div>';
+  };
+  function ago(t) { if (!t) return '—'; var s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 90 ? 'الآن' : s < 3600 ? 'قبل ' + Math.round(s / 60) + ' د' : s < 86400 ? 'قبل ' + Math.round(s / 3600) + ' س' : 'قبل ' + Math.round(s / 86400) + ' يوم'; }
+  function bar(lbl, v, max) { var p = Math.min(100, Math.round(v / max * 100)); return '<div class="use-row"><span>' + lbl + '</span><div class="use-tr"><i class="' + (p >= 80 ? 'bad' : p >= 50 ? 'mid' : '') + '" style="width:' + Math.max(2, p) + '%"></i></div><span class="num">' + v.toLocaleString('en') + ' / ' + max.toLocaleString('en') + ' (' + p + '%)</span></div>'; }
+  var devSeen = null, errSeen = null;
+  function sysDraw() {
+    var a = document.querySelector('#sysDevB'), b = document.querySelector('#sysErrB');
+    if (a && a !== devSeen) { devSeen = a; drawDev(a); }
+    if (b && b !== errSeen) { errSeen = b; drawErr(b); }
+  }
+  function drawDev(box) {
+    call0('devOverview', tok()).then(function (o) {
+      var u = o.usage, L = o.devices || [], latest = Number(o.latest) || 0, oldN = 0;
+      var rows = L.map(function (d) {
+        var v = Number(d.v) || 0, old = latest && v && v < latest; old && oldN++;
+        return '<tr><td><b>' + h(d.name || d.user) + '</b><div class="off" style="font-size:11.5px">' + h(d.user) + '</div></td><td>' + h(d.n) + (d.dev === o.me ? ' <span class="off">(هذا الجهاز)</span>' : '') + '</td><td class="num">' + (v ? '<span class="ver' + (old ? ' old' : '') + '">' + v + '</span>' + (old ? ' <span class="off" style="font-size:11.5px">لم يحدّث</span>' : '') : '—') + '</td><td class="num">' + ago(d.at) + '</td></tr>';
+      }).join('');
+      box.innerHTML = '<div class="use-box"><div class="use-h">استهلاك اليوم (تقديري من ' + u.n + ' جهاز) — الحد المجاني اليومي</div>' + bar('القراءات', u.r, u.maxR) + bar('الكتابات', u.w, u.maxW) + '</div>' +
+        '<div class="hint" style="margin:10px 0 6px">' + (latest ? 'أحدث نسخة: <b class="num">' + latest + '</b>' + (Number(o.ok) >= latest ? ' — مؤكدة لكل الأجهزة' : ' — بانتظار تأكيدها على جهاز المدير') + ' · ' : '') + L.length + ' جهاز' + (oldN ? ' · <b style="color:var(--bad,#c0392b)">' + oldN + ' لم يحدّث</b>' : '') + '</div>' +
+        (L.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المستخدم</th><th>الجهاز</th><th>النسخة</th><th>آخر ظهور</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="hint">تظهر الأجهزة هنا بعد أن تفتح النظام بهذا التحديث.</div>') +
+        '<div class="hint" style="margin-top:6px">العدّاد تقديري: يجمع ما سجّلته الأجهزة، ويتأخر تحديثه حتى ثلاث ساعات.</div>';
+    }).catch(function (e) { box.innerHTML = '<div class="hint">' + h(e.message) + '</div>'; });
+  }
+  function drawErr(box) {
+    call0('errList', tok()).then(function (L) {
+      box.innerHTML = L.length ? '<div class="err-list">' + L.slice(0, 60).map(function (x) { return '<div class="err-r"><div><b>' + h(x.name || x.user) + '</b> · ' + h(x.n) + (x.v ? ' · نسخة <span class="num">' + h(x.v) + '</span>' : '') + (x.where ? ' · ' + h(x.where) : '') + ' · <span class="num">' + h(x.time) + '</span></div><code dir="ltr">' + h(x.msg) + '</code></div>'; }).join('') + '</div><div class="acts" style="margin-top:10px"><button type="button" class="btn ghost sm" id="errCp">نسخ الكل</button><button type="button" class="btn ghost sm" id="errCl">مسح السجل</button></div>'
+        : '<div class="hint">لا توجد أعطال مسجّلة ✓</div>';
+      var cp = box.querySelector('#errCp'), cl = box.querySelector('#errCl');
+      cp && (cp.onclick = function () { var t = L.map(function (x) { return x.time + ' | ' + (x.name || x.user) + ' | ' + x.n + ' | v' + x.v + ' | ' + x.where + ' | ' + x.msg; }).join('\n'); try { navigator.clipboard.writeText(t).then(function () { toast('نُسخ السجل'); }); } catch (e) { toast('تعذّر النسخ', true); } });
+      cl && (cl.onclick = function () { if (!cl.dataset.ok) { cl.dataset.ok = 1; cl.textContent = 'تأكيد المسح'; return; } call0('errClear', tok()).then(function () { drawErr(box); toast('مُسح السجل'); }, function (e) { toast(e.message, true); }); });
+    }).catch(function (e) { box.innerHTML = '<div class="hint">' + h(e.message) + '</div>'; });
+  }
+  }
 })();

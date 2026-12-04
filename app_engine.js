@@ -8,19 +8,26 @@ function numSet_(e) {
   if (!_numSets[e]) { const o = {}; SCHEMA[e].num.forEach(function (f) { o[f] = 1; }); _numSets[e] = o; }
   return _numSets[e];
 }
+const _rowMemo = new WeakMap();
 function rows_(e) {
   const cols = SCHEMA[e].cols, nums = numSet_(e), list = TAMM.list('t_' + e), out = [], first = cols[0][0], nc = cols.length;
   for (let a = 0; a < list.length; a++) {
-    const rec = list[a], r = rec.r, s = { _r: rec.id };
-    for (let u = 0; u < nc; u++) {
-      const f = cols[u][0], l = r[f];
-      s[f] = nums[f] ? Number(l) || 0 : l == null ? '' : String(l);
+    const rec = list[a];
+    /* تحويل السجل يُحفظ مرة واحدة ما دام السجل لم يتغير، ويُسلَّم للمنادي نسخة مستقلة يعدّل فيها بحرية */
+    let tpl = _rowMemo.get(rec);
+    if (!tpl) {
+      const r = rec.r; tpl = { _r: rec.id };
+      for (let u = 0; u < nc; u++) {
+        const f = cols[u][0], l = r[f];
+        tpl[f] = nums[f] ? Number(l) || 0 : l == null ? '' : String(l);
+      }
+      /* مدير الفرع المسموح له برفع الحوالات يُعامَل كمحاسب فرع في فروعه، وتبقى صلاحيته المسجّلة كما هي */
+      if (e === 'users' && tpl.role === 'brmgr' && tpl.canUpload === 'نعم') { tpl._role = 'brmgr'; tpl.role = 'branch'; }
+      /* المدير العام: يرى ويعتمد مثل المدير المالي، ويظهر باسمه */
+      if (e === 'users' && tpl.role === 'gm') { tpl._role = 'gm'; tpl.role = 'cfo'; }
+      _rowMemo.set(rec, tpl);
     }
-    /* مدير الفرع المسموح له برفع الحوالات يُعامَل كمحاسب فرع في فروعه، وتبقى صلاحيته المسجّلة كما هي */
-    if (e === 'users' && s.role === 'brmgr' && s.canUpload === 'نعم') { s._role = 'brmgr'; s.role = 'branch'; }
-    /* المدير العام: يرى ويعتمد مثل المدير المالي، ويظهر باسمه */
-    if (e === 'users' && s.role === 'gm') { s._role = 'gm'; s.role = 'cfo'; }
-    s[first] !== '' && out.push(s);
+    tpl[first] !== '' && out.push(Object.assign({}, tpl));
   }
   return out;
 }
@@ -516,7 +523,16 @@ function updUrl_(s) {
   if (!/\/$/.test(s)) s += '/';
   return /^https:\/\/[A-Za-z0-9.\-]+(:\d+)?(\/[A-Za-z0-9._~\-]*)*\/$/.test(s) && s.length <= 300 ? s : null;
 }
-function updateInfo(e) { const u = auth_(e); return { url: TAMM.props.UPDATE_URL || '', admin: u.role === 'admin' }; }
+function updateInfo(e) { const u = auth_(e); return { url: TAMM.props.UPDATE_URL || '', admin: u.role === 'admin', v: Number(TAMM.props.UPDATE_V) || 0 }; }
+/* أول جهاز يرى نسخة أحدث يعلنها في السحابة، فتصل بقية الأجهزة فوراً دون أن يسأل كل جهاز عن التحديث بنفسه */
+function updateSeen(e, v) {
+  auth_(e);
+  v = Math.floor(Number(v) || 0);
+  const cur = Number(TAMM.props.UPDATE_V) || 0;
+  if (v > cur && v < cur + 100000 && v < 1e9) { TAMM.kvSet('props', 'UPDATE_V', String(v)); TAMM.flush(); }
+  return { v: Math.max(v, cur) };
+}
+API_FNS.updateSeen = 1;
 function updateSet(e, url) {
   const u = auth_(e, ['admin']), s = updUrl_(url);
   if (s === null) throw new Error('رابط التحديث غير صحيح. الصق رابط موقع النسخة كما يفتح في المتصفح، ويبدأ بـ https://');
@@ -948,6 +964,7 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
       } catch (x) {}
     }
     opt.noMaint || TAMM.arKick(15000);
+    opt.noMaint || setTimeout(TAMM.trimLog, 30000);
     TAMM.ready = true;
     TAMM.seq.topUp(SEQ_KEYS, seqFloor_);
     TAMM.drive.on() && TAMM.driveQ.kick(8000);
@@ -959,13 +976,20 @@ API_FNS.driveInfo = 1; API_FNS.driveLink = 1; API_FNS.driveKeep = 1;
     let day;
     try { day = today_(); if (TAMM.props.MAINT_DAY === day || !rows_('users').length) return Promise.resolve(false); } catch (e) { return Promise.resolve(false); }
     return Promise.resolve().then(function () { return TAMM.backend.serverNow(); }).then(function (t) {
+      /* الجهاز الذي ينفّذ الصيانة يجلب سجل العمليات كاملاً أولاً ليؤرشف القديم منه */
+      return TAMM.backend.pull ? TAMM.backend.pull('t_log').catch(function () {}).then(function () { return t; }) : t;
+    }).then(function (t) {
       if (!t || Math.abs(t - Date.now()) > 6 * 36e5) return false;
       if (TAMM.props.MAINT_DAY === day || today_() !== day) return false;
       try {
         TAMM.kvSet('props', 'MAINT_DAY', day);
         _lic = void 0; _touched = !1;
         dailyMaintenance({ triggerUid: 'app' });
+        keepOpenFresh_();
       } catch (e) { console.warn('maintenance: ' + e); } finally { TAMM.flush(); }
+      if (TAMM.backend.purgeDead) setTimeout(function () {
+        ['t_transfers', 't_movements', 't_log'].reduce(function (p, c) { return p.then(function () { return TAMM.backend.purgeDead(c, 200 * 864e5); }).catch(function () {}); }, Promise.resolve());
+      }, 15000);
       setTimeout(function () { TAMM.archiveAutoRun().catch(function () {}); }, 8000);
       TAMM.drive.on() && TAMM.backend.pendingDrive(false).then(function (ids) { ids.forEach(function (id) { TAMM.driveQ.add(id); }); }).catch(function () {});
       return true;
@@ -1034,8 +1058,14 @@ API_FNS.proInfo = 1; API_FNS.proSet = 1;
       const p = pro_();
       if (!p.ibanGuard || t.newVendor === 'نعم' || !t.iban || !t.vendorKey) return false;
       /* مورد سبق التحويل له، وهذا الحساب لم يُحوَّل له من قبل */
-      const prev = rows_('transfers').filter(function (x) { return x.vendorKey === t.vendorKey && x.id !== t.id && (x.status === ST.PAID || x.status === ST.DONE); });
-      return prev.length > 0 && !prev.some(function (x) { return x.iban === t.iban; });
+      const L = TAMM.list('t_transfers'); let had = false;
+      for (let i = 0; i < L.length; i++) {
+        const x = L[i].r;
+        if (x.vendorKey !== t.vendorKey || x.id === t.id || (x.status !== ST.PAID && x.status !== ST.DONE)) continue;
+        if (String(x.iban || '') === t.iban) return false;
+        had = true;
+      }
+      return had;
     } catch (x) { return false; }
   };
 
@@ -1855,4 +1885,236 @@ API_FNS.msgFile = 1; API_FNS.msgEdit = 1; API_FNS.msgDelete = 1;
     } catch (x) {}
     return r;
   };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* سجل الطلب: يُجلب من السحابة عند فتحه فقط، ودون اتصال يُعرض ما هو محفوظ على الجهاز */
+(function (G) {
+  const tl0 = G.getTimeline;
+  G.getTimeline = async function (e, n) {
+    auth_(e);
+    try { if (TAMM.backend && TAMM.backend.find) await TAMM.backend.find('t_log', 'id', String(n || '')); } catch (x) {}
+    return tl0.apply(this, arguments);
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/* الطلبات المفتوحة القديمة جداً تُجدَّد علامتها مرة كل شهر، لتبقى ضمن نافذة التحميل على الأجهزة الجديدة */
+function keepOpenFresh_() {
+  const day = today_(), last = TAMM.props.FRESH_DAY || '';
+  if (last && ts_(day) - ts_(last) < 30 * 864e5) return;
+  TAMM.kvSet('props', 'FRESH_DAY', day);
+  const lim = Date.now() - 100 * 864e5;
+  let n = 0;
+  TAMM.list('t_transfers').slice().forEach(function (rec) {
+    const r = rec.r;
+    if (n >= 500 || OPEN_ST.indexOf(r.status) < 0) return;
+    if (ts_(r.updatedAt || r.createdAt) >= lim) return;
+    n++; TAMM.put('t_transfers', rec.id, rec.o, r);
+  });
+}
+/* الأجهزة لا تتابع سجل العمليات لحظياً: ما بقي منه محلياً أقدم من مدة الحفظ يُزال من الذاكرة */
+TAMM.trimLog = function () {
+  try {
+    const lim = Date.now() - (ARCHIVE_DAYS + 15) * 864e5;
+    TAMM.list('t_log').slice().forEach(function (rec) { if (ts_(rec.r.time) < lim) TAMM.applyRemote('t_log', rec.id, null); });
+  } catch (x) {}
+};
+
+/* ================= fix54: حماية التعديل، التحديث على مرحلتين، الأجهزة، الأعطال، تعلّم الأسماء، المعلّق، الاستهلاك ================= */
+SCHEMA.vendors.cols.push(['aka', 'أسماء أخرى في الإيصالات']);
+TAMM.cols.indexOf('t_hb') < 0 && TAMM.cols.push('t_hb', 't_err');
+(function (G) {
+  /* ---------- 1) منع تضارب التعديل ---------- */
+  function fp_(r) {
+    return [r.status, r.amount, r.netAmount, r.iban, r.vendorKey, r.vendorName, r.reason, r.invoiceRef, r.notes, r.updatedAt, r.attachId, r.transferDate, r.bankRef]
+      .map(function (v) { return v == null ? '' : String(v); }).join('\u0001');
+  }
+  function fpMap_() { const M = new Map(), L = TAMM.list('t_transfers'); for (let i = 0; i < L.length; i++) M.set(String(L[i].r.id), fp_(L[i].r)); return M; }
+  const gd0 = G.getData;
+  G.getData = function () {
+    const fin = function (d) {
+      try {
+        if (d && Array.isArray(d.transfers)) { const M = fpMap_(); d.transfers.forEach(function (t) { const f = M.get(t.id); f != null && (t.fp = f); }); }
+        if (d && d.user && (d.user.role === 'officer' || d.user.role === 'admin')) d.stale = staleMoves_();
+      } catch (x) {}
+      return d;
+    };
+    const r = gd0.apply(this, arguments);
+    return r && typeof r.then === 'function' ? r.then(fin) : fin(r);
+  };
+  G.editCheck = async function (e, list) {
+    const u = auth_(e);
+    const M = fpMap_(), bad = [];
+    [].concat(list || []).slice(0, 300).forEach(function (x) { if (!x || !x.id || x.fp == null) return; const c = M.get(String(x.id)); if (c != null && c !== String(x.fp)) bad.push(String(x.id)); });
+    if (!bad.length) return { ok: true };
+    let who = '';
+    try {
+      if (TAMM.backend && TAMM.backend.find) await TAMM.backend.find('t_log', 'id', bad[0]);
+      const L = TAMM.list('t_log'); let last = null;
+      for (let i = 0; i < L.length; i++) { const r = L[i].r; if (r.id === bad[0] && (!last || String(r.time) >= String(last.time))) last = r; }
+      if (last && last.username && last.username !== u.username) { const p = rows_('users').find(function (x) { return x.username === last.username; }); who = p ? p.fullName : last.username; }
+    } catch (x) {}
+    throw new Error('CONFLICT:' + (bad.length === 1 ? 'الطلب ' + bad[0] : bad.length + ' طلبات') + ' تغيّر' + (who ? ' — عدّله «' + who + '»' : '') + ' قبل لحظات. حُدّثت البيانات أمامك، راجعها ثم أعد المحاولة.');
+  };
+  API_FNS.editCheck = 1;
+
+  /* ---------- 2) التحديث على مرحلتين ---------- */
+  G.updateInfo = function (e) {
+    const u = auth_(e);
+    return { url: TAMM.props.UPDATE_URL || '', admin: u.role === 'admin', v: Number(TAMM.props.UPDATE_V) || 0, ok: Number(TAMM.props.UPDATE_OK) || 0, at: Number(TAMM.props.UPDATE_AT) || 0 };
+  };
+  G.updateSeen = function (e, v) {
+    auth_(e);
+    v = Math.floor(Number(v) || 0);
+    const cur = Number(TAMM.props.UPDATE_V) || 0;
+    if (v > cur && v < cur + 100000 && v < 1e9) { TAMM.kvSet('props', 'UPDATE_V', String(v)); TAMM.kvSet('props', 'UPDATE_AT', String(Date.now())); TAMM.flush(); }
+    return { v: Math.max(v, cur) };
+  };
+  G.updateConfirm = function (e, v) {
+    const u = auth_(e, ['admin']);
+    v = Math.floor(Number(v) || 0);
+    const ok = Number(TAMM.props.UPDATE_OK) || 0;
+    if (v > ok && v < 1e9) {
+      TAMM.kvSet('props', 'UPDATE_OK', String(v));
+      if (v > (Number(TAMM.props.UPDATE_V) || 0)) { TAMM.kvSet('props', 'UPDATE_V', String(v)); TAMM.kvSet('props', 'UPDATE_AT', String(Date.now())); }
+      try { log_(u, '', 'اعتماد تحديث', 'النسخة ' + v + ' تعمل على جهاز المدير — أُطلقت لبقية الأجهزة'); } catch (x) {}
+      TAMM.flush();
+    }
+    return G.updateInfo(e);
+  };
+  API_FNS.updateConfirm = 1;
+
+  /* ---------- 3 و 8) الأجهزة وعدّاد الاستهلاك ---------- */
+  const QUOTA = { r: 50000, w: 20000 };
+  function dev_() { try { const ls = G.localStorage; if (!ls) return ''; let d = ls.getItem('tamm_dev'); if (!d) { d = 'D' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); ls.setItem('tamm_dev', d); } return d; } catch (x) { return ''; } }
+  function devKind_() { try { const ua = String(G.navigator && G.navigator.userAgent || ''); return /iPhone|iPad/.test(ua) ? 'آيفون' : /Android/.test(ua) ? 'أندرويد' : /Windows/.test(ua) ? 'كمبيوتر ويندوز' : /Mac/.test(ua) ? 'ماك' : 'جهاز'; } catch (x) { return 'جهاز'; } }
+  G.hbBeat = function (e, info) {
+    const u = auth_(e), id = dev_();
+    if (!id) return { ok: false };
+    const use = TAMM.use || { day: '', r: 0, w: 0 }, day = TAMM.useDay ? TAMM.useDay() : '';
+    const r = use.day === day ? use.r : 0, w = use.day === day ? use.w : 0, v = String(info && info.v || '');
+    const ex = TAMM.get('t_hb', id), p = ex ? ex.r : null, now = Date.now();
+    const same = p && p.user === u.username && String(p.v || '') === v && p.day === day;
+    if (same && now - (Number(p.at) || 0) < 3 * 36e5 && r - (Number(p.r) || 0) < 1500 && w - (Number(p.w) || 0) < 500) return { ok: true, skip: true };
+    TAMM.put('t_hb', id, ex ? ex.o : TAMM.newOrder(), { dev: id, n: devKind_(), user: u.username, name: u.fullName || '', v: v, at: String(now), day: day, r: String(r), w: String(w + 1) });
+    TAMM.flush();
+    return { ok: true };
+  };
+  function usage_() {
+    const day = TAMM.useDay ? TAMM.useDay() : ''; let r = 0, w = 0, n = 0;
+    TAMM.list('t_hb').forEach(function (x) { if (x.r.day === day) { r += Number(x.r.r) || 0; w += Number(x.r.w) || 0; n++; } });
+    const me = TAMM.use || {}, mine = TAMM.get('t_hb', dev_());
+    if (me.day === day && mine && mine.r.day === day) { r += Math.max(0, me.r - (Number(mine.r.r) || 0)); w += Math.max(0, me.w - (Number(mine.r.w) || 0)); }
+    return { day: day, r: r, w: w, n: n, maxR: QUOTA.r, maxW: QUOTA.w, pct: Math.round(Math.max(r / QUOTA.r, w / QUOTA.w) * 100) };
+  }
+  G.devOverview = async function (e, light) {
+    auth_(e, ['admin']);
+    try { if (TAMM.backend && TAMM.backend.pull) await TAMM.backend.pull('t_hb'); } catch (x) {}
+    const lim = Date.now() - 60 * 864e5; let cut = false;
+    TAMM.list('t_hb').slice().forEach(function (x) { if ((Number(x.r.at) || 0) < lim) { TAMM.remove('t_hb', x.id); cut = true; } });
+    cut && TAMM.flush();
+    const out = { usage: usage_(), latest: Number(TAMM.props.UPDATE_V) || 0, ok: Number(TAMM.props.UPDATE_OK) || 0, me: dev_() };
+    if (!light) out.devices = TAMM.list('t_hb').map(function (x) { const r = x.r; return { dev: r.dev, n: r.n, user: r.user, name: r.name, v: r.v, at: Number(r.at) || 0 }; }).sort(function (a, b) { return b.at - a.at; });
+    return out;
+  };
+  API_FNS.hbBeat = 1; API_FNS.devOverview = 1;
+
+  /* ---------- 4) سجل الأعطال ---------- */
+  G.errReport = function (e, list) {
+    const u = auth_(e), id = dev_();
+    [].concat(list || []).slice(0, 10).forEach(function (x) {
+      const msg = String(x && x.msg || '').slice(0, 400); if (!msg) return;
+      TAMM.put('t_err', TAMM.newId(), TAMM.newOrder(), { time: now_(), at: String(Date.now()), user: u.username, name: u.fullName || '', dev: id, n: devKind_(), v: String(x.v || ''), where: String(x.where || '').slice(0, 60), msg: msg });
+    });
+    TAMM.flush();
+    return { ok: true };
+  };
+  G.errList = async function (e) {
+    auth_(e, ['admin']);
+    try { if (TAMM.backend && TAMM.backend.pull) await TAMM.backend.pull('t_err'); } catch (x) {}
+    const lim = Date.now() - 30 * 864e5; let cut = false;
+    TAMM.list('t_err').slice().forEach(function (x) { if ((Number(x.r.at) || 0) < lim) { TAMM.remove('t_err', x.id); cut = true; } });
+    cut && TAMM.flush();
+    return TAMM.list('t_err').map(function (x) { return Object.assign({ id: x.id }, x.r); }).sort(function (a, b) { return Number(b.at) - Number(a.at); }).slice(0, 200);
+  };
+  G.errClear = function (e) {
+    auth_(e, ['admin']);
+    TAMM.list('t_err').slice().forEach(function (x) { TAMM.remove('t_err', x.id); });
+    TAMM.flush();
+    return [];
+  };
+  API_FNS.errReport = 1; API_FNS.errList = 1; API_FNS.errClear = 1;
+
+  /* ---------- 6) تعلّم أسماء الموردين من الربط اليدوي ---------- */
+  function akaList_(v) { return String(v && v.aka || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean); }
+  function akaClean_(n) { return String(n || '').replace(/[?؟]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+  function akaFind_(V, n) {
+    const k = nameKeyV_(akaClean_(n)); if (k.length < 4) return null;
+    const c = coreName_(n);
+    const hit = V.filter(function (v) { return akaList_(v).some(function (a) { return nameKeyV_(a) === k || (c.length >= 4 && coreName_(a) === c); }); });
+    return hit.length === 1 ? hit[0] : null;
+  }
+  const von0 = G.vendorOfName_;
+  G.vendorOfName_ = function (V, n) { return von0(V, n) || akaFind_(V || [], n); };
+  const vo0 = G.vendorOut_;
+  G.vendorOut_ = function (v) { const o = vo0.apply(this, arguments); try { const a = akaList_(v); a.length && (o.aka = a); } catch (x) {} return o; };
+  function learnAka_(vendorKey, name) {
+    try {
+      const nm = akaClean_(name), k = nameKeyV_(nm);
+      if (!vendorKey || k.length < 5 || (nm.match(/[؀-ۿA-Za-z]/g) || []).length < 5) return false;
+      const V = rows_('vendors'), v = V.find(function (x) { return x.key === vendorKey; });
+      if (!v) return false;
+      if (nameKeyV_(v.name) === k || coreName_(v.name) === coreName_(nm) || (v.nameAr && nameKeyV_(v.nameAr) === k)) return false;
+      const other = von0(V, nm) || akaFind_(V, nm);
+      if (other) return false;                       /* الاسم معروف مسبقاً لمورد (هذا أو غيره): لا يُكرَّر */
+      if (V.some(function (x) { return x.key !== vendorKey && akaList_(x).some(function (a) { return nameKeyV_(a) === k; }); })) return false;
+      const L = akaList_(v); L.push(nm);
+      v.aka = L.slice(-8).join('|');
+      write_('vendors', v, v._r);
+      return true;
+    } catch (x) { return false; }
+  }
+  G.learnAka_ = learnAka_;
+  const lm0 = G.linkMovement;
+  G.linkMovement = function (e, mid, rid, force) {
+    let nm = '';
+    try { const m = TAMM.list('t_movements').find(function (x) { return x.r.id === String(mid || ''); }); nm = m ? String(m.r.toName || '').replace(/\?/g, '').trim() || notesName_(m.r.bankNotes) : ''; } catch (x) {}
+    const r = lm0.apply(this, arguments);
+    try { const t = TAMM.list('t_transfers').find(function (x) { return x.r.id === String(rid || ''); }); if (t && nm && learnAka_(t.r.vendorKey, nm)) TAMM.flush(); } catch (x) {}
+    return r;
+  };
+  const ar0 = G.applyReceipts;
+  G.applyReceipts = function (e, n) {
+    const items = [].concat(n || []);
+    const fin = function (res) {
+      try {
+        let ch = false;
+        (res || []).forEach(function (x, ix) {
+          if (!x || !x.ok) return;
+          const it = items.find(function (q) { return q.i === x.i; }) || items[ix];
+          if (!it || !it.requestId || !(it.manual || it.force)) return;
+          const nm = it.parsed && (it.parsed.rawName || it.parsed.toName); if (!nm) return;
+          const t = TAMM.list('t_transfers').find(function (q) { return q.r.id === String(it.requestId); });
+          if (t && learnAka_(t.r.vendorKey, nm)) ch = true;
+        });
+        ch && TAMM.flush();
+      } catch (x) {}
+      return res;
+    };
+    const r = ar0.apply(this, arguments);
+    return r && typeof r.then === 'function' ? r.then(fin) : fin(r);
+  };
+
+  /* ---------- 7) إيصالات بلا طلب منذ أكثر من يومين ---------- */
+  function staleMoves_() {
+    const now = Date.now(), lo = now - 45 * 864e5, hi = now - 2 * 864e5, L = TAMM.list('t_movements'), ids = []; let sum = 0;
+    for (let i = 0; i < L.length; i++) {
+      const m = L[i].r;
+      if (m.requestId || m.toBranch || (m.side || 'out') === 'in' || (m.kind && m.kind !== 'أخرى')) continue;
+      const t = ts_(m.createdAt || m.date);
+      if (!t || t > hi || t < lo) continue;
+      ids.push(String(m.id)); sum += Number(m.amount) || 0;
+    }
+    return { n: ids.length, sum: Math.round(sum * 100) / 100, ids: ids.slice(-200) };
+  }
+  G.staleMoves_ = staleMoves_;
 })(typeof window !== 'undefined' ? window : globalThis);

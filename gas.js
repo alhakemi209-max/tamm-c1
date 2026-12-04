@@ -34,7 +34,14 @@
   function push(c, id, data) { TAMM.ops.push({ c: c, id: String(id), data: data }); }
   TAMM.put = function (c, id, o, r) {
     id = String(id);
-    var t = tbl(c); t.m.set(id, { id: id, o: o, r: r }); t.sorted = null;
+    var t = tbl(c), old = t.m.get(id), rec = { id: id, o: o, r: r }, L = t.sorted;
+    t.m.set(id, rec);
+    /* الجدول المرتب يُحدَّث في مكانه بدل إعادة ترتيبه كاملاً مع كل سطر (مهم عند آلاف السجلات) */
+    if (L) {
+      if (old && old.o === o) { var ix = L.lastIndexOf(old); if (ix >= 0) L[ix] = rec; else t.sorted = null; }
+      else if (!old && (!L.length || L[L.length - 1].o < o)) L.push(rec);
+      else t.sorted = null;
+    }
     push(c, id, { o: o, r: r });
   };
   TAMM.remove = function (c, id) {
@@ -405,6 +412,19 @@
       Promise.resolve(p).then(function (v) { if (!done) { done = true; clearTimeout(t); res(v); } }, function (e) { if (!done) { done = true; clearTimeout(t); rej(e); } });
     });
   }
+  TAMM.lazyCols = { t_log: 1, t_hb: 1, t_err: 1 };
+  /* عدّاد تقديري لاستهلاك هذا الجهاز من السحابة في اليوم (اليوم يبدأ مع تصفير حصة السحابة) */
+  var useT = null;
+  TAMM.useDay = function () { return new Date(Date.now() - 8 * 36e5).toISOString().slice(0, 10); };
+  TAMM.use = lsGet('tamm_use', null) || { day: '', r: 0, w: 0 };
+  TAMM.useAdd = function (k, n) {
+    n = Number(n) || 0; if (!n) return;
+    var d = TAMM.useDay(), u = TAMM.use;
+    if (u.day !== d) { u.day = d; u.r = 0; u.w = 0; }
+    u[k] += n;
+    if (!useT) useT = setTimeout(function () { useT = null; lsSet('tamm_use', TAMM.use); }, 5000);
+  };
+  TAMM.winCols = { t_transfers: 1, t_movements: 1 };
   TAMM.bootStep = 'start';
   function step(x) { TAMM.bootStep = x; TAMM.bootAt = Date.now(); }
   var CHUNK = 700000;
@@ -423,6 +443,7 @@
     }
     /* فتح قاعدة البيانات مع نسختها المحلية. إن كانت نسخة سابقة من التطبيق ما زالت تمسك التخزين المحلي
        (إغلاق التطبيق ثم فتحه بسرعة) نعيد المحاولة حتى يتحرر، بدل العمل بذاكرة فارغة. */
+    var lazy = {};
     var app, persistOk = false, persistSlow = false, noMulti = false, seen = {}, readyBy = {};
     function wait(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
     function openDb(n) {
@@ -513,7 +534,7 @@
     };
     this.load = function () {
       var syncedKey = 'tamm_synced_' + cfg.projectId + (cfg.root && cfg.root !== 'main' ? '~' + cfg.root : ''), synced = lsGet(syncedKey, {}), firsts = [];
-      var EMPTY = { forEach: function () {} }, slowRead = false;
+      var EMPTY = { forEach: function () {} }, slowRead = false, LAZY = TAMM.lazyCols || {}, WIN = TAMM.winCols || {}, WIN_MS = (TAMM.winDays || 150) * 864e5;
       step('local-read');
       var reads = cols.map(function (c) {
         if (!persistOk) return Promise.resolve(EMPTY);
@@ -533,12 +554,23 @@
             TAMM.applyRemote(c, d.id, x);
             if (!d.metadata.hasPendingWrites && x.u && x.u.toMillis) maxU = Math.max(maxU, x.u.toMillis());
           });
+          /* سجل العمليات لا يُتابَع لحظياً على كل جهاز (أكبر مستهلك للقراءات): يُجلب عند الحاجة فقط */
+          if (LAZY[c]) { lazy[c] = { maxU: maxU }; seen[c] = true; readyBy[c] = Promise.resolve(); return; }
           var full = !synced[c] || !maxU || maxU < Date.now() - 45 * 864e5;
           var q = full ? col(c) : col(c).where('u', '>', fb.firestore.Timestamp.fromMillis(maxU - (TAMM.syncMargin == null ? 300000 : TAMM.syncMargin)));
+          /* الجداول الكبيرة (الطلبات والحوالات): الجهاز الجديد أو المنقطع طويلاً يحمّل نافذة زمنية تغطي مدة الحفظ فقط،
+             لا كل ما مرّ على النظام منذ إنشائه — وإلا استهلك جهاز واحد حد القراءة اليومي كله بعد أشهر من التشغيل */
+          if (WIN[c] && full) {
+            var w0 = Date.now() - WIN_MS;
+            if (maxU && maxU < w0) TAMM.list(c).slice().forEach(function (r) { TAMM.applyRemote(c, r.id, null); });
+            full = false;
+            q = col(c).where('u', '>', fb.firestore.Timestamp.fromMillis(maxU && maxU >= w0 ? maxU - 300000 : w0));
+          }
           var first = true, gotServer;
           var ready = new Promise(function (res) { gotServer = res; });
           q.onSnapshot({ includeMetadataChanges: true }, function (s) {
             var changed = false;
+            if (!s.metadata.fromCache) TAMM.useAdd('r', s.docChanges().length);
             s.docChanges().forEach(function (x) {
               if (x.type === 'removed') { if (full && TAMM.applyRemote(c, x.doc.id, null)) changed = true; return; }
               if (TAMM.applyRemote(c, x.doc.id, x.doc.data({ serverTimestamps: 'estimate' }))) changed = true;
@@ -574,7 +606,41 @@
           : 'أول تشغيل يحتاج اتصالاً بالإنترنت لتحميل البيانات من السحابة. تحقق من الاتصال ثم أعد فتح التطبيق.');
       });
     };
+    function lazyApply(c, st, s) {
+      var changed = false;
+      TAMM.useAdd('r', 1);
+      s.forEach(function (d) {
+        TAMM.useAdd('r', 1);
+        var x = d.data({ serverTimestamps: 'estimate' }) || {};
+        if (TAMM.applyRemote(c, d.id, x)) changed = true;
+        if (st && x.u && x.u.toMillis) st.maxU = Math.max(st.maxU, x.u.toMillis());
+      });
+      if (changed) TAMM.onRemote(c);
+    }
+    /* يجلب كل ما استجد في مجموعة غير متابَعة لحظياً (للأرشفة والتصدير) */
+    this.pull = function (c) {
+      var st = lazy[c];
+      if (!st) return Promise.resolve();
+      if (st.busy) return st.busy;
+      var q = st.maxU ? col(c).where('u', '>', fb.firestore.Timestamp.fromMillis(st.maxU - 300000)) : col(c);
+      st.busy = timeout(q.get(), 60000, 'تعذّر جلب السجل من السحابة. تحقق من الإنترنت.').then(function (s) { st.busy = null; lazyApply(c, st, s); }, function (e) { st.busy = null; throw e; });
+      return st.busy;
+    };
+    /* يجلب سجلات عنصر واحد فقط (مثل سجل طلب) */
+    this.find = function (c, field, val) {
+      if (!lazy[c] || val == null || val === '') return Promise.resolve();
+      return timeout(col(c).where('r.' + field, '==', String(val)).get(), 8000, 'offline').then(function (s) { lazyApply(c, null, s); });
+    };
+    /* تنظيف السحابة: علامات السجلات المحذوفة/المؤرشفة القديمة تُزال نهائياً حتى لا تتراكم بلا حد */
+    this.purgeDead = function (c, ms) {
+      return timeout(col(c).where('d', '==', true).limit(300).get(), 30000, 'offline').then(function (s) {
+        var b = db.batch(), n = 0, lim = Date.now() - ms;
+        s.forEach(function (d) { var x = d.data() || {}; if (d.ref && b.delete && x.u && x.u.toMillis && x.u.toMillis() < lim) { b.delete(d.ref); n++; } });
+        return n ? b.commit().then(function () { return n; }) : 0;
+      });
+    };
     this.commit = function (ops) {
+      TAMM.useAdd('w', ops.length);
       for (var i = 0; i < ops.length; i += 400) {
         var b = db.batch();
         ops.slice(i, i + 400).forEach(function (op) {
@@ -607,6 +673,7 @@
     /* الملف يُحفظ أولاً في قاعدة البيانات (يعمل دون اتصال)، ثم يُنقل إلى Google Drive إن كان مربوطاً */
     this.putFile = function (id, name, mime, b64) {
       var n = Math.max(1, Math.ceil(b64.length / CHUNK)), ref = col('files').doc(id);
+      TAMM.useAdd('w', n + 1);
       for (var i = 0; i < n; i++) track(ref.collection('c').doc(String(i)).set({ b: b64.substr(i * CHUNK, CHUNK) }));
       track(ref.set({ name: name, mime: mime, n: n, size: b64.length, st: 'c', t: Date.now(), u: FV.serverTimestamp() }));
       if (TAMM.drive.on()) TAMM.driveQ.add(id);
