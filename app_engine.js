@@ -2282,3 +2282,32 @@ function permsOf_(sr, raw, legacyUp) {
   if (typeof cu0 === 'function') G.chatUnread_ = function (u) { if (u && u._p && !u._p.chat) return 0; return cu0.apply(this, arguments); };
 })(typeof window !== 'undefined' ? window : globalThis);
 
+
+/* ===== ملخص الفرع لفترة: المرفوع، وكل ما حُوّل من حساب الفرع (بطلب أو بدون طلب) ===== */
+function branchSummary(e, br, from, to) {
+  const u = auth_(e); br = String(br || '');
+  if (own_(u)) throw new Error('غير مصرح.');
+  if (scoped_(u) && !inBr_(u, br)) throw new Error('غير مصرح.');
+  from = String(from || '').slice(0, 10); to = String(to || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw new Error('الفترة غير صحيحة.');
+  const um = usersMap_(), inR = function (d) { d = String(d || '').slice(0, 10); return d >= from && d <= to; };
+  const T = rows_('transfers').filter(function (t) { return t.branch === br; }), byId = {};
+  T.forEach(function (t) { byId[t.id] = t; });
+  const nm = function (x) { return x ? shownName_(um, x, u) : ''; };
+  const up = T.filter(function (t) { return inR(t.createdAt); }).map(function (t) {
+    return { id: t.id, name: t.vendorName, amount: Number(t.netAmount) || Number(t.amount) || 0, status: t.status, date: String(t.createdAt).slice(0, 10), by: nm(t.createdBy) };
+  });
+  const skip = ['تحويل بين الفروع', 'إيداع وارد', BILL_KIND];
+  let days = 0, dn = 0;
+  const paid = rows_('movements').filter(function (m) {
+    return m.fromBranch === br && (m.side || 'out') !== 'in' && !m.toBranch && skip.indexOf(m.kind) < 0 && inR(m.date);
+  }).map(function (m) {
+    const t = m.requestId ? byId[m.requestId] : null;
+    if (t) { const d = (ts_(m.date) - ts_(String(t.createdAt).slice(0, 10))) / 864e5; if (isFinite(d) && d >= 0) { days += d; dn++; } }
+    return { id: m.id, name: (t && t.vendorName) || m.toName || '', amount: Number(m.amount) || 0, date: String(m.date).slice(0, 10), req: m.requestId || '', by: t ? nm(t.createdBy) : '', conf: t ? t.status === ST.DONE : false, rc: !!m.receiptId };
+  });
+  const srt = function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; };
+  up.sort(srt); paid.sort(srt);
+  return { branch: br, from: from, to: to, up: up, paid: paid, avg: dn ? Math.round(days / dn * 10) / 10 : null };
+}
+API_FNS.branchSummary = 1;
