@@ -1551,7 +1551,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   }
 
   /* ---------- تجهيز سريع ---------- */
-  var ROLE_AR = { 'مدير النظام': 'admin', 'المدير المالي': 'cfo', 'مدير الحسابات': 'accmgr', 'المحاسب المركزي': 'central', 'مسؤول التحويلات': 'officer', 'محاسب فرع': 'branch', 'مراجع': 'viewer', 'مشرف فروع': 'supervisor', 'مدير فرع': 'brmgr' };
+  var ROLE_AR = { 'مدير النظام': 'admin', 'المدير المالي': 'cfo', 'مدير الحسابات': 'accmgr', 'المحاسب المركزي': 'central', 'مسؤول التحويلات': 'officer', 'محاسب فرع': 'branch', 'مشرف حلويات': 'brsup', 'مراجع': 'viewer', 'مشرف فروع': 'supervisor', 'مدير فرع': 'brmgr' };
   function cells(line) { return (line.indexOf('\t') >= 0 ? line.split('\t') : line.split(/[,،;|]/)).map(function (x) { return x.trim(); }); }
   function genPw() { var a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz', s = ''; for (var i = 0; i < 6; i++) s += a[Math.floor(Math.random() * a.length)]; return s + (10 + Math.floor(Math.random() * 89)); }
   function wizard() {
@@ -3188,7 +3188,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
 /* ===== الطابع الوطني: مرور 300 عام على تأسيس الدولة السعودية ===== */
 (function () {
   'use strict';
-  var ART = '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i><i class="nat-l2"></i></div><span class="nat-badge" aria-hidden="true"></span><span class="nat-lo a" aria-hidden="true"></span><span class="nat-lo b" aria-hidden="true"></span>';
+  var ART = '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i></div><span class="nat-badge" aria-hidden="true"></span>';
   function hook() {
     if (typeof window.heroHtml !== 'function') return false;
     if (window.heroHtml._nat) return true;
@@ -3204,7 +3204,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   }
   function decorate() {
     var o = document.querySelector('#view .oh:not(.nat)');
-    if (o) { o.classList.add('nat'); o.insertAdjacentHTML('afterbegin', '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i></div><span class="nat-badge" aria-hidden="true"></span><span class="nat-lo a" aria-hidden="true"></span><span class="nat-lo b" aria-hidden="true"></span><span class="nat-tag" aria-hidden="true">مرور 300 عام على تأسيس<br>الدولة السعودية</span>'); }
+    if (o) { o.classList.add('nat'); o.insertAdjacentHTML('afterbegin', '<div class="nat-art" aria-hidden="true"><i class="nat-fort"></i><i class="nat-rose"></i></div><span class="nat-badge" aria-hidden="true"></span><span class="nat-tag" aria-hidden="true">مرور 300 عام على تأسيس<br>الدولة السعودية</span>'); }
   }
   if (!hook()) { var iv = setInterval(function () { if (hook()) { clearInterval(iv); try { typeof render === 'function' && S && S.user && render(); } catch (e) {} } }, 200); }
   var q = 0;
@@ -3401,4 +3401,243 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var q = 0;
   function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; total(); }, 150); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();
+
+/* ===== تذكير إنزال الخصومات في النظام المحاسبي ===== */
+(function () {
+  'use strict';
+  var DAYS = 30, tab = 'p', armed = 0;
+  function $1(s, r) { return (r || document).querySelector(s); }
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function R() { try { return typeof role === 'function' ? role() : ''; } catch (e) { return ''; } }
+  function can() { try { var p = S.user && S.user.perms; if (p && !p.disc) return false; } catch (e) {} return ['branch', 'central', 'accmgr', 'admin'].indexOf(R()) >= 0; }
+  function label(t) {
+    var pct = Number(t.discountPct) || 0, rs = String(t.reason || '').trim(), nt = String(t.notes || '');
+    var m = /خصم[^\n،,.;:()]{0,22}/.exec(nt), lab = m ? m[0].replace(/\s+/g, ' ').trim() : (/خصم/.test(rs) ? rs : '');
+    if (!lab && !pct) return '';
+    if (!lab) lab = 'خصم' + (/تصفي|سداد|كاش|نقد|تعجيل|تأجيل/.test(rs) ? ' ' + rs : '');
+    if (pct && !/[%٪]/.test(lab)) lab += ' ' + pct + '%';
+    return lab;
+  }
+  function when(t) { return String(t.transferDate || t.paidAt || t.updatedAt || '').slice(0, 10); }
+  function ago(d) {
+    if (!d) return ''; var n = Math.floor((Date.now() - new Date(d + 'T00:00:00+03:00').getTime()) / 864e5);
+    return n <= 0 ? 'اليوم' : n === 1 ? 'أمس' : n === 2 ? 'قبل يومين' : n <= 10 ? 'قبل ' + n + ' أيام' : 'قبل ' + n + ' يوماً';
+  }
+  function list() {
+    var out = { p: [], d: [] };
+    try {
+      if (!can() || !S.data) return out;
+      var st = ST(), lim = Date.now() - DAYS * 864e5;
+      S.data.forEach(function (t) {
+        if (t.shareOnly || (t.status !== st.PAID && t.status !== st.DONE)) return;
+        var lab = label(t); if (!lab) return;
+        var d = when(t); if (!d || new Date(d + 'T00:00:00+03:00').getTime() < lim) return;
+        (t.discPostedAt ? out.d : out.p).push({ t: t, lab: lab, d: d });
+      });
+      var by = function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : String(a.t.vendorName).localeCompare(String(b.t.vendorName), 'ar'); };
+      out.p.sort(by); out.d.sort(function (a, b) { return -by(a, b); });
+    } catch (e) {}
+    return out;
+  }
+  function amt(t) { return money(Number(t.paidAmount) || netOf(t)); }
+
+  function banner() {
+    try {
+      var v = $1('#view'); if (!v) return;
+      var old = $1('#dcBan'), show = S && S.user && (S.view === 'home' || S.view === 'requests') && can(), n = show ? list().p.length : 0;
+      if (!n) { old && old.remove(); return; }
+      if (old && old.dataset.n === String(n) && old.parentNode === v) return;
+      old && old.remove();
+      var b = document.createElement('button'); b.type = 'button'; b.id = 'dcBan'; b.className = 'dc-ban'; b.dataset.n = n;
+      b.innerHTML = '<span class="dc-ic">٪</span><span class="dc-t"><b>خصومات لم تُنزَّل في النظام المحاسبي</b><span>حوالات تمّت وعليها خصم — اضغط للمراجعة</span></span><span class="dc-n num">' + n + '</span>';
+      b.onclick = function () { tab = 'p'; open(); };
+      var hero = $1('.hero, .oh', v);
+      hero && hero.parentNode === v ? hero.insertAdjacentElement('afterend', b) : v.insertBefore(b, v.firstChild);
+    } catch (e) {}
+  }
+
+  function card(x) {
+    var t = x.t, multi = false; try { multi = !oneBr(); } catch (e) {}
+    return '<div class="dc-cd"><div class="dc-h"><b>' + h(t.vendorName) + '</b><span class="mono">' + h(t.id) + (multi ? ' · ' + h(t.branch) : '') + '</span></div>' +
+      '<div class="dc-rw"><div>المبلغ المحوَّل<b class="num">' + amt(t) + '</b></div><div class="dc-dd">الخصم<span class="dc-chip">' + h(x.lab) + '</span></div></div>' +
+      '<div class="dc-ft"><span>' + (t.discPostedAt ? 'أُنزل ' + h(String(t.discPostedAt).slice(0, 16)) : 'حُوّل ' + h(ago(x.d))) + '</span>' +
+      (t.discPostedAt ? '<button type="button" class="btn ghost sm" data-dcu="' + h(t.id) + '">تراجع</button>' : '<button type="button" class="btn primary sm" data-dcd="' + h(t.id) + '">✓ تم إنزال الخصم</button>') + '</div></div>';
+  }
+  function open() {
+    var L = list(), cur = tab === 'd' ? L.d : L.p; armed = 0;
+    var html = '<div class="sh-head"><div><h3>تذكير الخصومات</h3><div class="m">حوالات آخر ' + DAYS + ' يوماً التي عليها خصم</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div><div class="sh-body dc">' +
+      '<div class="dc-tabs"><button type="button" data-dct="p"' + (tab === 'p' ? ' class="on"' : '') + '>لم تُنزَّل (' + L.p.length + ')</button><button type="button" data-dct="d"' + (tab === 'd' ? ' class="on"' : '') + '>تم إنزالها (' + L.d.length + ')</button></div>' +
+      (tab === 'p' && L.p.length ? '<div class="dc-acts"><button type="button" class="btn ghost sm" id="dcPdf">حفظ PDF</button><button type="button" class="btn ghost sm" id="dcAll">تحديد الكل كمنزَّل</button></div>' : '') +
+      (cur.length ? cur.map(card).join('') : '<div class="empty" style="padding:28px 8px"><b>' + (tab === 'p' ? 'لا توجد خصومات معلّقة' : 'لا يوجد شيء بعد') + '</b></div>') +
+      '<div id="dcE" class="err" hidden></div></div>';
+    openModal(html, !0);
+    var sh = $1('#sheet');
+    [].forEach.call(sh.querySelectorAll('[data-dct]'), function (b) { b.onclick = function () { tab = b.dataset.dct; open(); }; });
+    [].forEach.call(sh.querySelectorAll('[data-dcd]'), function (b) { b.onclick = function () { post([b.dataset.dcd], true, b); }; });
+    [].forEach.call(sh.querySelectorAll('[data-dcu]'), function (b) { b.onclick = function () { post([b.dataset.dcu], false, b); }; });
+    var all = $1('#dcAll', sh);
+    if (all) all.onclick = function () {
+      if (!armed) { armed = 1; all.textContent = 'تأكيد: تم إنزال ' + L.p.length + ' خصم'; all.classList.remove('ghost'); all.classList.add('primary'); return; }
+      post(L.p.map(function (x) { return x.t.id; }), true, all);
+    };
+    var pdf = $1('#dcPdf', sh); if (pdf) pdf.onclick = function () { makePdf(L.p, pdf); };
+  }
+  function post(ids, on, btn) {
+    try { busy(btn, !0, '…'); } catch (e) {}
+    call('discPost', S.token, ids, on).then(function (r) {
+      var set = {}; ids.forEach(function (i) { set[i] = 1; });
+      (S.data || []).forEach(function (t) { if (set[t.id]) { t.discPostedAt = on ? (r && r.at) || '1' : ''; t.discPostedBy = on ? (r && r.by) || '' : ''; } });
+      try { toast(on ? (ids.length > 1 ? 'تم تسجيل إنزال ' + ids.length + ' خصم' : 'تم تسجيل إنزال الخصم') : 'أُعيد إلى «لم تُنزَّل»'); } catch (e) {}
+      open(); banner();
+    }).catch(function (e) {
+      try { busy(btn, !1); } catch (x) {}
+      var b = $1('#dcE'); if (b) { b.textContent = (e && e.message) || 'تعذّر الحفظ'; b.hidden = !1; }
+    });
+  }
+
+  function makePdf(rows, btn) {
+    if (!rows.length) return;
+    var keep = btn.innerHTML; try { busy(btn, !0, '…'); } catch (e) {}
+    setTimeout(function () {
+      (async function () {
+        var W = 2000, H = 1414, M = 64, ff = getComputedStyle(document.body).fontFamily || 'sans-serif', ink = '#14181d', sub = '#5b6470', line = '#cfd5db';
+        var multi = false; try { multi = !oneBr(); } catch (e) {}
+        var cols = [['chk', 'تم', 80], ['n', 'م', 64], ['name', 'المورد', 0], ['id', 'رقم الطلب', 190]].concat(multi ? [['br', 'الفرع', 200]] : []).concat([['amt', 'المبلغ المحوَّل', 210], ['disc', 'الخصم', 270], ['dt', 'تاريخ التحويل', 170]]);
+        var fixed = cols.reduce(function (a, c) { return a + c[2]; }, 0); cols[2][2] = W - 2 * M - fixed;
+        var xr = W - M; cols.forEach(function (c) { c.r = xr; xr -= c[2]; c.l = xr; });
+        var RH = 62, HH = 54, pages = [], cv, p, y;
+        var F = function (w, s) { p.font = w + ' ' + s + 'px ' + ff; };
+        var fit = function (s, w) { s = String(s == null ? '' : s); if (p.measureText(s).width <= w) return s; while (s.length > 1 && p.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; };
+        var C = function (s, x, yy) { p.direction = 'rtl'; p.textAlign = 'center'; p.fillText(s, x, yy); };
+        var Rt = function (s, x, yy) { p.direction = 'rtl'; p.textAlign = 'right'; p.fillText(s, x, yy); };
+        var stamp = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
+        var brs = []; rows.forEach(function (x) { if (brs.indexOf(x.t.branch) < 0) brs.push(x.t.branch); });
+        var head = function () {
+          p.fillStyle = '#2b323a'; p.fillRect(M, y, W - 2 * M, HH); p.fillStyle = '#fff'; F(700, 22);
+          cols.forEach(function (c) { C(c[1], (c.l + c.r) / 2, y + HH / 2 + 1); }); y += HH;
+        };
+        var page = function () {
+          cv = document.createElement('canvas'); cv.width = W; cv.height = H; p = cv.getContext('2d'); pages.push(cv);
+          p.fillStyle = '#fff'; p.fillRect(0, 0, W, H); p.textBaseline = 'middle';
+          p.fillStyle = ink; F(700, 38); Rt('كشف الخصومات غير المنزَّلة', W - M, M + 20);
+          p.fillStyle = sub; F(500, 23); Rt((S.settings.companyName || '') + (brs.length ? ' — ' + brs.join('، ') : ''), W - M, M + 66);
+          F(500, 21); p.direction = 'rtl'; p.textAlign = 'left';
+          p.fillText('التاريخ: ' + stamp, M, M + 14); p.fillText('العدد: ' + rows.length, M, M + 46); p.fillText('أعدّه: ' + (S.user.fullName || S.user.username), M, M + 78);
+          p.strokeStyle = '#6d5bd0'; p.lineWidth = 4; p.beginPath(); p.moveTo(M, M + 108); p.lineTo(W - M, M + 108); p.stroke();
+          y = M + 128; head();
+        };
+        page();
+        rows.forEach(function (x, i) {
+          if (y + RH > H - M - 70) page();
+          var t = x.t, my = y + RH / 2 + 1;
+          p.strokeStyle = line; p.lineWidth = 1.5; p.strokeRect(M, y, W - 2 * M, RH);
+          cols.forEach(function (c) { p.beginPath(); p.moveTo(c.l, y); p.lineTo(c.l, y + RH); p.stroke(); });
+          cols.forEach(function (c) {
+            var mx = (c.l + c.r) / 2, w = c[2] - 16; p.fillStyle = ink;
+            if (c[0] === 'chk') { p.strokeStyle = ink; p.lineWidth = 2.5; p.strokeRect(mx - 15, y + RH / 2 - 15, 30, 30); }
+            else if (c[0] === 'n') { F(500, 21); C(String(i + 1), mx, my); }
+            else if (c[0] === 'name') { F(600, 23); Rt(fit(t.vendorName, w - 8), c.r - 12, my); }
+            else if (c[0] === 'id') { F(500, 20); C(fit(t.id, w), mx, my); }
+            else if (c[0] === 'br') { F(500, 20); C(fit(t.branch, w), mx, my); }
+            else if (c[0] === 'amt') { F(700, 23); p.direction = 'ltr'; p.textAlign = 'center'; p.fillText(amt(t), mx, my); }
+            else if (c[0] === 'disc') { F(700, 22); C(fit(x.lab, w), mx, my); }
+            else if (c[0] === 'dt') { F(500, 20); p.direction = 'ltr'; p.textAlign = 'center'; p.fillText(x.d, mx, my); }
+          });
+          y += RH;
+        });
+        pages.forEach(function (c, i) {
+          p = c.getContext('2d'); p.textBaseline = 'middle'; p.fillStyle = sub; F(500, 20);
+          p.strokeStyle = line; p.lineWidth = 1.5; p.beginPath(); p.moveTo(M, H - M - 34); p.lineTo(W - M, H - M - 34); p.stroke();
+          Rt('إعداد: أصيل أمين', W - M, H - M - 8); C('ضع علامة ✓ في خانة «تم» بعد إنزال الخصم في النظام المحاسبي', W / 2, H - M - 8);
+          p.direction = 'rtl'; p.textAlign = 'left'; p.fillText('صفحة ' + (i + 1) + ' من ' + pages.length, M, H - M - 8);
+        });
+        var imgs = [];
+        for (var k = 0; k < pages.length; k++) {
+          var bl = await new Promise(function (res) { pages[k].toBlob(res, 'image/jpeg', 0.9); });
+          imgs.push({ w: W, h: H, data: new Uint8Array(await bl.arrayBuffer()) });
+        }
+        var pdf = pdfBuild(imgs, 841.89, 595.28), a = document.createElement('a');
+        a.href = URL.createObjectURL(pdf); a.download = 'خصومات_غير_منزلة_' + todayStr() + '.pdf';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 8000);
+        window._dcPdf = { pages: pages.length, rows: rows.length, size: pdf.size, name: a.download };
+        toast('تم حفظ ' + rows.length + ' خصم في ' + pages.length + (pages.length === 1 ? ' صفحة' : ' صفحات'));
+      })().catch(function (e) { try { toast((e && e.message) || 'تعذّر إنشاء الملف', !0); } catch (x) {} }).then(function () { try { busy(btn, !1); btn.innerHTML = keep; } catch (e) {} });
+    }, 30);
+  }
+
+  window.tammDisc = { list: list, label: label, open: open };
+  var q = 0;
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; banner(); }, 200); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();
+
+/* ===== صلاحيات اختيارية لكل مستخدم + مسمّى مخصص ===== */
+(function () {
+  'use strict';
+  var KEYS = [['up', 'رفع الحوالات وتعديلها'], ['rc', 'الاطلاع على الإيصالات'], ['bal', 'رؤية رصيد الفرع'], ['conf', 'تأكيد استلام الإيصال'], ['disc', 'تذكير الخصومات'], ['chat', 'المراسلة مع مسؤول التحويلات']];
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function DEF() { try { return (S.C && S.C.PERM_DEF) || {}; } catch (e) { return {}; } }
+  var extra = null;
+
+  function mount(t) {
+    var f = document.querySelector('#uf'), sel = f && f.querySelector('#ufRole'), acts = f && f.querySelector('.acts');
+    if (!f || !sel || !acts || f.querySelector('#pmBox')) return;
+    var up = f.querySelector('#ufUpW'); if (up) up.style.display = 'none';
+    var w = document.createElement('div'); w.id = 'pmBox'; w.style.gridColumn = '1 / -1';
+    w.innerHTML = '<div><label class="lbl" for="pmTitle">مسمّى مخصص <span style="font-weight:400;color:var(--ink-3)">(اختياري — يظهر بدل اسم الصلاحية)</span></label><input class="field" id="pmTitle" maxlength="40" placeholder="مثال: مشرف خضار" value="' + h((t && t.title) || '') + '"></div>' +
+      '<div id="pmW" hidden><div class="pm-h"><b>ما يقدر يسويه</b><span class="pm-tag" id="pmTag" hidden>معدَّل عن الافتراضي</span><button type="button" class="btn ghost sm" id="pmRst">↺ إرجاع للافتراضي</button></div><div class="pm-l" id="pmL"></div></div>';
+    acts.parentNode.insertBefore(w, acts);
+    var cur = {};
+    function draw() {
+      var d = DEF()[sel.value], box = w.querySelector('#pmW');
+      box.hidden = !d; if (!d) return;
+      var diff = false;
+      w.querySelector('#pmL').innerHTML = KEYS.map(function (k) {
+        var on = !!cur[k[0]], ch = on !== !!d[k[0]]; if (ch) diff = true;
+        return '<label class="pm-r"><span>' + k[1] + (ch ? '<em>● معدَّل</em><small>الافتراضي لهذه الصلاحية: ' + (d[k[0]] ? 'نعم' : 'لا') + '</small>' : '') + '</span><input type="checkbox" class="pm-sw" data-pm="' + k[0] + '"' + (on ? ' checked' : '') + '></label>';
+      }).join('');
+      w.querySelector('#pmTag').hidden = !diff; w.querySelector('#pmRst').hidden = !diff;
+      [].forEach.call(w.querySelectorAll('[data-pm]'), function (c) { c.onchange = function () { cur[c.dataset.pm] = c.checked ? 1 : 0; draw(); }; });
+    }
+    function reset() { cur = Object.assign({}, DEF()[sel.value] || {}); draw(); }
+    if (t && t.perms && DEF()[t.role]) { cur = Object.assign({}, t.perms); draw(); } else reset();
+    sel.addEventListener('change', reset);
+    w.querySelector('#pmRst').onclick = reset;
+    extra = function () {
+      if (!w.isConnected) return null;
+      var o = { title: w.querySelector('#pmTitle').value };
+      if (DEF()[sel.value]) o.perms = Object.assign({}, cur);
+      return o;
+    };
+  }
+  function hook() {
+    if (typeof window.userForm !== 'function' || typeof window.call !== 'function') return false;
+    if (!window.userForm._pm) {
+      var u0 = window.userForm;
+      window.userForm = function (t) { var r = u0.apply(this, arguments); try { mount(t); } catch (e) {} return r; };
+      for (var k in u0) try { window.userForm[k] = u0[k]; } catch (e) {}
+      window.userForm._pm = 1;
+    }
+    if (!window.call._pm) {
+      var c0 = window.call;
+      window.call = function (fn, tok, a) {
+        if (fn === 'saveUser' && a && typeof a === 'object' && extra) { try { var x = extra(); if (x) arguments[2] = Object.assign({}, a, x); } catch (e) {} }
+        return c0.apply(this, arguments);
+      };
+      for (var j in c0) try { window.call[j] = c0[j]; } catch (e) {}
+      window.call._pm = 1;
+    }
+    return true;
+  }
+  /* إخفاء ما أُطفئ للمستخدم الحالي */
+  function apply() {
+    try {
+      var p = S && S.user && S.user.perms, c = document.documentElement.classList;
+      c.toggle('np-up', !!p && !p.up); c.toggle('np-bal', !!p && !p.bal); c.toggle('np-chat', !!p && !p.chat);
+    } catch (e) {}
+  }
+  var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 250);
+  setInterval(apply, 1500);
+  window.tammPerm = function (k) { try { var p = S.user && S.user.perms; return !p || !!p[k]; } catch (e) { return true; } };
 })();

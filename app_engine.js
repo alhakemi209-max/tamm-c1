@@ -2153,3 +2153,131 @@ function deleteVendor(e, key) {
   });
 }
 API_FNS.deleteUser = 1; API_FNS.deleteVendor = 1;
+
+/* ===== تذكير إنزال الخصومات في أونكس ===== */
+SCHEMA.transfers.cols.push(['discPostedAt', 'إنزال الخصم'], ['discPostedBy', 'أنزل الخصم']);
+function discPost(e, ids, on) {
+  const u = auth_(e, ['branch', 'central', 'accmgr', 'admin', 'officer', 'cfo']);
+  ids = (Array.isArray(ids) ? ids : [ids]).map(String).slice(0, 2000);
+  if (!ids.length) return { n: 0 };
+  return withLock_(function () {
+    const want = {}; ids.forEach(function (i) { want[i] = 1; });
+    const sc = scoped_(u); let n = 0; const done = [];
+    rows_('transfers').forEach(function (t) {
+      if (!want[t.id]) return;
+      if (sc && !inBr_(u, t.branch)) return;
+      const at = on ? now_() : '', by = on ? u.username : '';
+      if ((t.discPostedAt || '') === at && (t.discPostedBy || '') === by) return;
+      t.discPostedAt = at; t.discPostedBy = by;
+      write_('transfers', t, t._r); n++; done.push(t.id);
+    });
+    if (n) log_(u, done.length === 1 ? done[0] : '', on ? 'إنزال الخصم في النظام المحاسبي' : 'تراجع عن إنزال الخصم', done.slice(0, 40).join('، ') + (done.length > 40 ? ' …' : ''));
+    TAMM.flush();
+    return { n: n, at: on ? now_() : '', by: on ? u.username : '' };
+  });
+}
+API_FNS.discPost = 1;
+
+/* ===== صلاحيات الفروع: مسمّى (قالب) + مفاتيح اختيارية لكل مستخدم + مسمّى مخصص =====
+   القوالب: محاسب فرع، مدير فرع، مشرف حلويات. لكل قالب مفاتيح افتراضية، ولمدير النظام تعديلها لمستخدم بعينه. */
+SCHEMA.users.cols.push(['perms', 'صلاحيات معدّلة'], ['title', 'مسمّى مخصص']);
+const PERM_KEYS = ['up', 'rc', 'bal', 'conf', 'disc', 'chat'];
+const PERM_DEF = {
+  branch: { up: 1, rc: 1, bal: 1, conf: 1, disc: 1, chat: 1 },
+  brmgr: { up: 0, rc: 1, bal: 1, conf: 0, disc: 0, chat: 0 },
+  brsup: { up: 0, rc: 1, bal: 0, conf: 0, disc: 0, chat: 0 }
+};
+function permsOf_(sr, raw, legacyUp) {
+  const d = PERM_DEF[sr]; if (!d) return null;
+  const p = Object.assign({}, d); let o = null;
+  try { o = raw ? JSON.parse(raw) : null; } catch (x) { o = null; }
+  if (o && typeof o === 'object') PERM_KEYS.forEach(function (k) { if (o[k] === 0 || o[k] === 1) p[k] = o[k]; });
+  else if (legacyUp) { p.up = 1; p.conf = 1; p.disc = 1; p.chat = 1; }
+  return p;
+}
+(function (G) {
+  const order = Object.keys(ROLES), cur = Object.assign({}, ROLES, { brsup: 'مشرف حلويات' });
+  Object.keys(ROLES).forEach(function (k) { delete ROLES[k]; });
+  order.forEach(function (k) { ROLES[k] = cur[k]; if (k === 'brmgr') ROLES.brsup = cur.brsup; });
+  if (!ROLES.brsup) ROLES.brsup = cur.brsup;
+  let pend = null;
+  const r0 = G.rows_;
+  G.rows_ = function (e) {
+    const out = r0.apply(this, arguments);
+    if (e === 'users') out.forEach(function (u) {
+      const sr = u._role || u.role, p = permsOf_(sr, u.perms, sr === 'brmgr' && u.canUpload === 'نعم');
+      if (!p) return;
+      u._p = p; u._role = sr; u.role = (p.up || p.conf || p.disc || p.chat) ? 'branch' : 'brmgr';
+    });
+    return out;
+  };
+  const w0 = G.write_;
+  G.write_ = function (e, n) {
+    if (e === 'users' && n) {
+      if (pend && n.username === pend.un) { n.role = pend.role; n._role = ''; n.perms = pend.perms; n.title = pend.title; n.canUpload = ''; }
+      if (n._role && PERM_DEF[n._role]) {
+        const keep = n.role, keepR = n._role;
+        n.role = keepR; n._role = '';
+        try { return w0.apply(this, arguments); } finally { n.role = keep; n._role = keepR; }
+      }
+    }
+    return w0.apply(this, arguments);
+  };
+  const s0 = G.saveUser;
+  G.saveUser = function (e, n) {
+    n = n || {};
+    const role = String(n.role || ''), title = String(n.title || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (/[<>"'&]/.test(title)) throw new Error('المسمّى المخصص: حروف وأرقام فقط.');
+    let perms = '';
+    if (PERM_DEF[role]) {
+      const d = PERM_DEF[role], o = {}; let diff = false;
+      const src = n.perms && typeof n.perms === 'object' ? n.perms : (role === 'brmgr' && n.canUpload ? { up: 1, conf: 1, disc: 1, chat: 1 } : {});
+      PERM_KEYS.forEach(function (k) { const v = k in src ? (src[k] ? 1 : 0) : d[k]; o[k] = v; if (v !== d[k]) diff = true; });
+      perms = diff ? JSON.stringify(o) : '';
+    }
+    pend = { un: String(n.username || '').trim().toLowerCase(), role: role, perms: perms, title: title };
+    try { return s0.call(this, e, PERM_DEF[role] ? Object.assign({}, n, { role: role === 'branch' ? 'branch' : 'brmgr', canUpload: false }) : n); } finally { pend = null; }
+  };
+  const nameOf = function (u) { return u ? (u.title || ROLES[u._role || u.role] || '') : ''; };
+  const p0 = G.pubUser_;
+  G.pubUser_ = function (u) {
+    const r = p0.apply(this, arguments);
+    try { if (u.title) r.roleName = u.title; if (u._p) r.perms = Object.assign({}, u._p); } catch (x) {}
+    return r;
+  };
+  const a0 = G.adminUser_;
+  G.adminUser_ = function (u) {
+    const r = a0.apply(this, arguments);
+    try { r.title = u.title || ''; r.roleBase = ROLES[u._role || u.role] || ''; r.custom = !!(u._p && PERM_KEYS.some(function (k) { return u._p[k] !== PERM_DEF[u._role][k]; })); r.canUpload = false; } catch (x) {}
+    return r;
+  };
+  const b0 = G.getBootstrap;
+  G.getBootstrap = function () { const r = b0.apply(this, arguments); try { r.consts.PERM_DEF = PERM_DEF; } catch (x) {} return r; };
+  const c0 = G.clientT_;
+  G.clientT_ = function (e, n) {
+    const r = c0.apply(this, arguments);
+    try { r.createdByRoleName = nameOf(n && n[e.createdBy]); } catch (x) {}
+    return r;
+  };
+  /* إنفاذ المفاتيح على الخادم */
+  const guard = function (fn, key, msg, when) {
+    const f0 = G[fn]; if (typeof f0 !== 'function') return;
+    G[fn] = function (e) {
+      let u = null; try { u = auth_(e); } catch (x) { u = null; }
+      if (u && u._p && !u._p[key] && (!when || when.apply(null, arguments))) throw new Error(msg);
+      return f0.apply(this, arguments);
+    };
+  };
+  const NO = 'هذه العملية غير مفعّلة لحسابك. راجع مدير النظام.';
+  ['submitBatch', 'resubmitTransfer', 'cancelTransfer', 'remindTransfer', 'saveVendor', 'addVendorAccount', 'setVendorPhone', 'markReceiptSent', 'markMovementSent', 'waFlush'].forEach(function (f) { guard(f, 'up', NO); });
+  guard('confirmReceipt', 'conf', NO);
+  guard('discPost', 'disc', NO);
+  ['chatSend', 'chatGet', 'chatThreads'].forEach(function (f) { guard(f, 'chat', 'المراسلات غير مفعّلة لحسابك.'); });
+  guard('getFile', 'rc', 'الاطلاع على الإيصالات غير مفعّل لحسابك.', function (e, n, t) { return t === 'receipt'; });
+  guard('getMovementFile', 'rc', 'الاطلاع على الإيصالات غير مفعّل لحسابك.');
+  const bl0 = G.balances_;
+  G.balances_ = function (u) { if (u && u._p && !u._p.bal) return {}; return bl0.apply(this, arguments); };
+  const cu0 = G.chatUnread_;
+  if (typeof cu0 === 'function') G.chatUnread_ = function (u) { if (u && u._p && !u._p.chat) return 0; return cu0.apply(this, arguments); };
+})(typeof window !== 'undefined' ? window : globalThis);
+
