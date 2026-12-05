@@ -973,8 +973,8 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     }
     btn.disabled = true; msg(on ? 'جارٍ الإيقاف…' : 'جارٍ التفعيل…');
     var job = on
-      ? call('pushReg', tok(), { token: myTok(), platform: AND ? 'android' : 'web', on: false })
-      : deviceToken(i, perm).then(function (d) { setTok(d.t); return call('pushReg', tok(), { token: d.t, platform: d.p, on: true }); });
+      ? (lsS('tamm_push_want', ''), call('pushReg', tok(), { token: myTok(), platform: AND ? 'android' : 'web', on: false }))
+      : deviceToken(i, perm).then(function (d) { setTok(d.t); lsS('tamm_push_want', '1'); return call('pushReg', tok(), { token: d.t, platform: d.p, on: true }); });
     job.then(function (r) { toast(on ? 'أُوقفت الإشعارات على هذا الجهاز' : 'فُعّلت الإشعارات على هذا الجهاز ✓'); draw(r); },
       function (e) { btn.disabled = false; msg(e.message, true); });
   }
@@ -997,16 +997,19 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   var refreshed = '';
   setInterval(function () {
     var t = tok(), old = myTok();
-    if (!t || refreshed === t || WIN || !old) return;
+    if (!t || refreshed === t || WIN) return;
     refreshed = t;
     if (!AND && !('Notification' in window && Notification.permission === 'granted')) return;
     call('pushInfo', t, old).then(function (i) {
       cache = i;
-      if (!i.on || !i.mine) return;
+      /* التفعيل يبقى حتى يوقفه المستخدم بنفسه: إن سقط رمز الجهاز (تحديث، إعادة تثبيت، انتهاء الرمز) يُعاد تسجيله تلقائياً */
+      var want = i.mine || lsG('tamm_push_want') === '1' || (i.want && !!old);
+      if (!i.on || !want) return;
+      if (i.mine && lsG('tamm_push_want') !== '1') lsS('tamm_push_want', '1');
       return deviceToken(i, Promise.resolve('granted')).then(function (d) {
-        if (d.t === old) return;
+        if (d.t === old && i.mine) return;
         setTok(d.t);
-        return call('pushReg', t, { token: d.t, platform: d.p, on: true }).then(function () { return call('pushReg', t, { token: old, platform: d.p, on: false }); });
+        return call('pushReg', t, { token: d.t, platform: d.p, on: true }).then(function () { if (old && old !== d.t) return call('pushReg', t, { token: old, platform: d.p, on: false, keep: true }); });
       });
     }).catch(function () {});
   }, 4000);
@@ -1023,13 +1026,16 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   }
   function winHook() {
     if (!WIN || hooked || lsG('tamm_win_notif') !== '1') return;
+    /* إذن الإشعارات قد يُنسى بعد إعادة تشغيل البرنامج أو تحديثه: يُطلب من جديد تلقائياً ما دام الخيار مفعّلاً */
+    try { if ('Notification' in window && Notification.permission !== 'granted') Notification.requestPermission().catch(function () {}); } catch (e) {}
     if (typeof window.notifyNews !== 'function') return setTimeout(winHook, 1000);
     hooked = true;
     var orig = window.notifyNews;
     window.notifyNews = function (list) {
       orig.apply(this, arguments);
       try {
-        if (lsG('tamm_win_notif') !== '1' || !('Notification' in window) || Notification.permission !== 'granted' || document.hasFocus() || !list || !list.length) return;
+        if (lsG('tamm_win_notif') !== '1' || !('Notification' in window) || document.hasFocus() || !list || !list.length) return;
+        if (Notification.permission !== 'granted') { try { Notification.requestPermission().catch(function () {}); } catch (e) {} return; }
         var m = winText(list), n = new Notification(m.title, { body: m.body, tag: 'tamm-' + Date.now(), dir: 'rtl', lang: 'ar', icon: 'icons/icon-192.png' });
         n.onclick = function () { try { window.focus(); } catch (e) {} n.close(); };
       } catch (e) {}

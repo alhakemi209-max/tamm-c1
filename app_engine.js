@@ -575,7 +575,7 @@ function pushOn_() { return TAMM.props.PUSH_ON === '1' && TAMM.drive.on() && Num
 function pushKey_(n) { return 'PUSH_U_' + String(n || '').replace(/[^A-Za-z0-9._\-@]/g, '_'); }
 function pushTid_(t) { t = String(t || ''); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) + t.length.toString(36); }
 function pushPrefs_(n) { try { const o = JSON.parse(TAMM.props[pushKey_(n)] || '{}'); return o && o.t && typeof o.t === 'object' ? o : { t: {} }; } catch (x) { return { t: {} }; } }
-function pushSave_(n, o) { TAMM.kvSet('props', pushKey_(n), Object.keys(o.t).length ? JSON.stringify(o) : null); }
+function pushSave_(n, o) { TAMM.kvSet('props', pushKey_(n), Object.keys(o.t).length || o.want ? JSON.stringify(o) : null); }
 function pushDrop_(tids, except) {
   Object.keys(TAMM.props).forEach(function (k) {
     if (k.indexOf('PUSH_U_') !== 0 || k === except) return;
@@ -583,14 +583,14 @@ function pushDrop_(tids, except) {
     if (!o || !o.t) return;
     let ch = false;
     tids.forEach(function (id) { if (o.t[id]) { delete o.t[id]; ch = true; } });
-    if (ch) TAMM.kvSet('props', k, Object.keys(o.t).length ? JSON.stringify(o) : null);
+    if (ch) TAMM.kvSet('props', k, Object.keys(o.t).length || o.want ? JSON.stringify(o) : null);
   });
 }
 function pushInfo(e, tok) {
   const u = auth_(e), pr = pushPrefs_(u.username), c = TAMM.cfg || {};
   return {
     on: pushOn_(), admin: u.role === 'admin', drive: TAMM.drive.on(), bridge: Number(TAMM.props.DRIVE_V) || 1,
-    mine: !!(tok && pr.t[pushTid_(tok)]), devices: Object.keys(pr.t).length, err: u.role === 'admin' ? (TAMM._pushErr || '') : '',
+    mine: !!(tok && pr.t[pushTid_(tok)]), want: !!pr.want, devices: Object.keys(pr.t).length, err: u.role === 'admin' ? (TAMM._pushErr || '') : '',
     web: { apiKey: c.apiKey || '', projectId: c.projectId || '', messagingSenderId: c.messagingSenderId || '', appId: c.appId || '', vapid: TAMM.props.PUSH_VAPID || '' }
   };
 }
@@ -601,11 +601,11 @@ function pushReg(e, n) {
   const pr = pushPrefs_(u.username), id = pushTid_(t);
   if (n.on) {
     if (!pushOn_()) throw new Error('الإشعارات غير مفعّلة في النظام بعد. يفعّلها مدير النظام من الإعدادات.');
-    pr.t[id] = { t: t, p: p, at: now_() };
+    pr.t[id] = { t: t, p: p, at: now_() }; pr.want = 1;
     const ids = Object.keys(pr.t).sort(function (a, b) { return String(pr.t[b].at).localeCompare(String(pr.t[a].at)); });
     ids.slice(8).forEach(function (k) { delete pr.t[k]; });
     pushDrop_([id], pushKey_(u.username));
-  } else delete pr.t[id];
+  } else { delete pr.t[id]; if (!n.keep) delete pr.want; }
   pushSave_(u.username, pr); TAMM.flush();
   return pushInfo(e, t);
 }
