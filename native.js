@@ -1517,6 +1517,9 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       row('تذكير تأكيد الاستلام', 'يذكّر الفرع إذا لم يؤكد استلام الإيصال، ثم يُبلَّغ مدير الفرع والمسؤول عند التأخر أكثر.', sw('pcRm', p.remind.on), '<div class="pro-in"><span>تذكير بعد</span><input class="field num" id="pcRmD" type="number" min="1" max="30" value="' + p.remind.days + '"><span>يوم · تصعيد بعد</span><input class="field num" id="pcRmE" type="number" min="2" max="60" value="' + p.remind.esc + '"><span>يوم</span></div>') +
       row('القفل التلقائي', 'يخرج المستخدم تلقائياً إذا ترك النظام مفتوحاً بدون استخدام.', sw('pcId', p.idle.on), '<div class="pro-in"><span>بعد</span><input class="field num" id="pcIdM" type="number" min="3" max="240" value="' + p.idle.min + '"><span>دقيقة</span></div>') +
       row('اعتماد مباشر للإيصالات بدون طلب', 'الإيصال المسحوب من مجلدات الكمبيوتر وليس له طلب مرفوع يُسجَّل مباشرة في حوالات فرعه. عند إيقافه ينتظر تعميد مسؤول التحويلات في «مطابقة الإيصالات».', sw('pcRd', !!p.rcDirect), '') +
+      row('شريط «خصومات لم تُنزَّل» أعلى الطلبات', 'عند إيقافه يبقى تذكير الخصومات متاحاً من زر «٪» في شريط الطلبات.', sw('pcBd', !!(p.bars && p.bars.disc)), '') +
+      row('شريط «فحص المخاطر» أعلى الطلبات', 'طلبات تحتاج مراجعة قبل التحويل.', sw('pcBr', !!(p.bars && p.bars.risk)), '') +
+      row('شريط «تذكيرات من الفروع» أعلى الطلبات', 'طلبات ذكّرت بها الفروع. التذكير نفسه يبقى ظاهراً على الطلب.', sw('pcBm', !!(p.bars && p.bars.rem)), '') +
       row('اعتماد الأجهزة الجديدة', 'إذا دخل مستخدم من جهاز لأول مرة يحتاج موافقتك. أول جهاز لكل مستخدم يُعتمد تلقائياً، ومدير النظام مستثنى.', sw('pcDv', p.devAppr), '<div id="pcDvL"></div>') +
       '<details class="pro-det"><summary>إعداد قيود أونكس</summary><div class="pro-grid"><label><span class="lbl">رقم حساب البنك في الدليل</span><input class="field num" id="pcOb" value="' + e2(p.onyx.bank) + '" placeholder="يُستخدم رقم حساب الفرع إن تُرك فارغاً"></label><label><span class="lbl">اسم حساب البنك</span><input class="field" id="pcObn" value="' + e2(p.onyx.bankName) + '"></label><label><span class="lbl">بادئة حساب المورد</span><input class="field num" id="pcOv" value="' + e2(p.onyx.vendorPrefix) + '" placeholder="مثال: 2101"></label><label><span class="lbl">حساب مصروف الفواتير</span><input class="field num" id="pcOx" value="' + e2(p.onyx.billAcct) + '"></label></div></details>' +
       '<div class="err" id="pcE" hidden></div><div class="acts"><button class="btn primary" id="pcS" type="button">حفظ الضوابط</button></div>';
@@ -1525,7 +1528,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     var save = async function (extra) {
       var b = $('#pcS'), er = $('#pcE'); er.hidden = true; busy(b, true);
       try {
-        var r = await call('proSet', S.token, Object.assign({ ibanGuard: chk('pcIb'), approval: { on: chk('pcAp'), min: Number(val('pcApM')) || 0, newAcct: chk('pcApN') }, invReq: { on: chk('pcIv'), min: Number(val('pcIvM')) || 0 }, closeMonth: val('pcCm') || '', remind: { on: chk('pcRm'), days: Number(val('pcRmD')), esc: Number(val('pcRmE')) }, idle: { on: chk('pcId'), min: Number(val('pcIdM')) }, devAppr: chk('pcDv'), rcDirect: chk('pcRd'), onyx: { bank: val('pcOb'), bankName: val('pcObn'), vendorPrefix: val('pcOv'), billAcct: val('pcOx') } }, extra || {}));
+        var r = await call('proSet', S.token, Object.assign({ ibanGuard: chk('pcIb'), approval: { on: chk('pcAp'), min: Number(val('pcApM')) || 0, newAcct: chk('pcApN') }, invReq: { on: chk('pcIv'), min: Number(val('pcIvM')) || 0 }, closeMonth: val('pcCm') || '', remind: { on: chk('pcRm'), days: Number(val('pcRmD')), esc: Number(val('pcRmE')) }, idle: { on: chk('pcId'), min: Number(val('pcIdM')) }, devAppr: chk('pcDv'), rcDirect: chk('pcRd'), bars: { disc: chk('pcBd'), risk: chk('pcBr'), rem: chk('pcBm') }, onyx: { bank: val('pcOb'), bankName: val('pcObn'), vendorPrefix: val('pcOv'), billAcct: val('pcOx') } }, extra || {}));
         S.settings.pro = r.pro; S.settings.approval = r.approval; toast('حُفظت الضوابط ✓');
         $('#proCtl').remove(); controlsCard();
       } catch (e) { er.textContent = e.message; er.hidden = false; busy(b, false); }
@@ -3642,4 +3645,82 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 250);
   setInterval(apply, 1500);
   window.tammPerm = function (k) { try { var p = S.user && S.user.perms; return !p || !!p[k]; } catch (e) { return true; } };
+})();
+
+/* ===== شريط الطلبات المختصر: الحالة / اليوم / تصفية / تصدير في أزرار، وإخفاء الأشرطة العلوية حسب الإعدادات ===== */
+(function () {
+  'use strict';
+  function $1(s, r) { return (r || document).querySelector(s); }
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var openPop = null;
+  function close() { if (openPop) { openPop.hidden = true; openPop = null; } }
+  function toggle(p) {
+    var was = openPop === p; close(); if (was) return;
+    p.hidden = false; openPop = p; p.style.transform = '';
+    try { if (getComputedStyle(p).position !== 'fixed') { var r = p.getBoundingClientRect(), dx = r.left < 8 ? 8 - r.left : (r.right > innerWidth - 8 ? innerWidth - 8 - r.right : 0); if (dx) p.style.transform = 'translateX(' + Math.round(dx) + 'px)'; } } catch (e) {}
+  }
+  document.addEventListener('click', function (e) { if (openPop && !e.target.closest('.tb-w')) close(); }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+
+  function wrap(id, label) {
+    var w = document.createElement('div'); w.className = 'tb-w';
+    w.innerHTML = '<button type="button" class="tb-b" id="' + id + '">' + label + '</button><div class="tb-pop" hidden></div>';
+    var b = w.firstChild, p = w.lastChild;
+    b.onclick = function () { if (b._fill) b._fill(p); toggle(p); };
+    return w;
+  }
+  function chipText(c) { var n = c.querySelector('.c'); return [(c.firstChild && c.firstChild.nodeType === 3 ? c.firstChild.nodeValue : c.textContent.replace(n ? n.textContent : '', '')).trim(), n ? n.textContent.trim() : '']; }
+  function listPop(hostSel, itemSel) {
+    return function (p) {
+      var items = [].slice.call(document.querySelectorAll(hostSel + ' ' + itemSel));
+      p.className = 'tb-pop tb-list';
+      p.innerHTML = items.map(function (c, i) { var t = chipText(c); return '<button type="button" data-i="' + i + '"' + (c.classList.contains('on') ? ' class="on"' : '') + '><span>' + h(t[0]) + '</span><b class="num">' + h(t[1]) + '</b></button>'; }).join('');
+      [].forEach.call(p.children, function (b) { b.onclick = function () { close(); var c = items[Number(b.dataset.i)]; c && c.click(); }; });
+    };
+  }
+  function build() {
+    var bar = $1('#reqView .bar'); if (!bar || bar.dataset.tb || !$1('#fq', bar)) return;
+    bar.dataset.tb = 1; bar.classList.add('tb2');
+    var fn = $1('#fn', bar), fq = $1('#fq', bar);
+    var st = wrap('tbSt', ''), dy = wrap('tbDay', ''), fl = wrap('tbF', ''), ex = wrap('tbX', 'تصدير <i>▾</i>');
+    st.firstChild._fill = listPop('#chips', '.chip'); dy.firstChild._fill = listPop('#days', 'button');
+    var fp = fl.lastChild; fp.className = 'tb-pop tb-form';
+    fp.innerHTML = '<div class="tb-fh"><b>تصفية</b><button type="button" class="tb-clr" id="tbClr">مسح الكل</button></div><div class="tb-g"></div>';
+    var g = fp.lastChild;
+    ['#fbank', '#fb', '#fg', '#fr', '#fu', '#fo', '#fa', '#fd', '#fs'].forEach(function (s) { var e = $1(s, bar); if (e) { if (s === '#fa') e.style.width = ''; g.appendChild(e); } });
+    $1('#tbClr', fp).onclick = function () {
+      try { ['branch', 'group', 'reason', 'by', 'bank', 'sort', 'aop', 'aval'].forEach(function (k) { if (k in S.f || k === 'by') S.f[k] = ''; }); S.sel.clear(); close(); renderRequests(); } catch (e) {}
+    };
+    var xp = ex.lastChild; xp.className = 'tb-pop tb-list tb-x';
+    ['#fp', '#fx'].forEach(function (s) { var e = $1(s, bar); if (e) { e.className = ''; xp.appendChild(e); e.addEventListener('click', function () { setTimeout(close, 50); }); } });
+    var dc = document.createElement('button'); dc.type = 'button'; dc.id = 'tbD'; dc.className = 'tb-b tb-dc'; dc.title = 'تذكير الخصومات'; dc.hidden = true;
+    dc.onclick = function () { try { window.tammDisc.open(); } catch (e) {} };
+    [st, dy, fl, ex, dc].forEach(function (w) { bar.insertBefore(w, fn || null); });
+    if (fq.nextSibling !== st) bar.insertBefore(fq, st);
+    sync();
+  }
+  function sync() {
+    var bar = $1('#reqView .bar.tb2'); if (!bar) return;
+    try {
+      var on = $1('#chips .chip.on'), b = $1('#tbSt', bar), t = on ? chipText(on) : ['الكل', ''], k = 'الحالة: ' + t[0] + '|' + t[1];
+      if (b && b.dataset.k !== k) { b.dataset.k = k; b.innerHTML = 'الحالة: ' + h(t[0]) + (t[1] ? ' <small class="num">' + h(t[1]) + '</small>' : '') + ' <i>▾</i>'; }
+      var days = document.querySelectorAll('#days button'), d = $1('#tbDay', bar), don = $1('#days button.on'), dt = don ? chipText(don) : ['كل الأيام', ''];
+      if (d) { d.parentNode.hidden = !days.length; var dk = dt[0]; if (d.dataset.k !== dk) { d.dataset.k = dk; d.innerHTML = 'اليوم: ' + h(dt[0]) + ' <i>▾</i>'; d.classList.toggle('act', !!don && don !== days[0]); } }
+      var f = S.f || {}, n = ['branch', 'group', 'reason', 'by', 'bank', 'sort', 'aop'].filter(function (x) { return !!f[x]; }).length, fb = $1('#tbF', bar);
+      if (fb && fb.dataset.k !== String(n)) { fb.dataset.k = n; fb.innerHTML = '<span class="tb-gear">⚙</span> تصفية' + (n ? ' <small class="num">' + n + '</small>' : '') + ' <i>▾</i>'; fb.classList.toggle('act', !!n); }
+      var dc = $1('#tbD', bar), L = window.tammDisc ? window.tammDisc.list() : { p: [], d: [] }, show = (L.p.length + L.d.length) > 0;
+      if (dc) { dc.hidden = !show; var ck = String(L.p.length); if (dc.dataset.k !== ck) { dc.dataset.k = ck; dc.innerHTML = '٪' + (L.p.length ? ' <small class="num gold">' + L.p.length + '</small>' : ''); } }
+    } catch (e) {}
+  }
+  function flags() {
+    try {
+      var b = (S.settings && S.settings.pro && S.settings.pro.bars) || {}, c = document.documentElement.classList;
+      c.toggle('nb-disc', !b.disc); c.toggle('nb-risk', !b.risk); c.toggle('nb-rem', !b.rem);
+    } catch (e) {}
+  }
+  var q = 0;
+  function tick() { flags(); build(); sync(); }
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; tick(); }, 60); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} tick(); }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+  setInterval(flags, 2000);
 })();
