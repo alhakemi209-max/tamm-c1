@@ -3104,6 +3104,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function staleDraw() {
     try {
       var old = document.querySelector('#staleBar'), v = S.view, ids = staleLeft();
+      /* أُوقف تنبيه الإيصالات التي بلا طلب بطلب العميل: تبقى ظاهرة في الحوالات ومطابقة الإيصالات فقط */
+      old && old.remove(); return;
       if (!ids.length || (v !== 'home' && v !== 'requests' && v !== 'moves') || !/^(officer|admin)$/.test(role())) { old && old.remove(); return; }
       var host = document.querySelector('#view'); if (!host) return;
       var html = '<span class="sb-t"><b>' + ids.length + (ids.length === 1 ? ' إيصال' : ' إيصالات') + ' بلا طلب منذ أكثر من يومين</b><small>حوالات سُجّلت من إيصالاتها ولم تُربط بطلب — اربطها بطلبها أو صنّفها حتى لا تُنسى.</small></span>' +
