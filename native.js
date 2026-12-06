@@ -3002,6 +3002,13 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       if (!$('#rcOut')) { tmp = document.createElement('div'); tmp.id = 'rcOut'; tmp.hidden = true; document.body.appendChild(tmp); }
       try { await addReceipts(files); } finally { tmp && tmp.remove(); }
       var mine = S.rc.filter(function (r) { return hs[r.hash]; });
+      /* اسم المستفيد يُقرأ من الإيصال قبل التسجيل التلقائي، حتى لا تُسجَّل الحوالة بلا اسم */
+      try {
+        if (typeof needsName === 'function' && typeof enrichNames === 'function' && mine.some(function (r) { try { return needsName(r); } catch (e) { return false; } })) {
+          try { await enrichNames(); } catch (e) {}
+          for (var w = 0; w < 240 && S.arBusy; w++) await new Promise(function (ok) { setTimeout(ok, 500); });
+        }
+      } catch (e) {}
       // ما رُفع سابقاً: يُنقل من المجلد ولا يبقى في القائمة
       var dups = mine.filter(function (r) { return r.status === 'dup'; });
       for (var d = 0; d < dups.length; d++) { markDone(IB.path[dups[d].hash]); delete IB.path[dups[d].hash]; }
@@ -4044,4 +4051,22 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   }
   hook();
   try { mq.addEventListener('change', run); } catch (e) {}
+})();
+
+/* ===== الحوالات المسجلة بلا اسم مستفيد: تُقرأ أسماؤها من الإيصالات تلقائياً على جهاز المسؤول (مرة لكل حوالة) ===== */
+(function () {
+  if (window.__mvAutoNames) return; window.__mvAutoNames = 1;
+  var tried = {}, last = 0;
+  function run() {
+    try {
+      var b = document.getElementById('mvRead'); if (!b || b.disabled || S.mvReading || Date.now() - last < 20000) return;
+      var list = ((S.mv && S.mv.list) || []).filter(function (u) { return !u.toBranch && u.hasReceipt && !tried[u.id]; });
+      var G = /^(?:[A-Za-z]{1,2}\s+){2,}[A-Za-z]{1,2}$/;
+      var need = list.filter(function (u) { var n = String(u.toName || '').replace(/[?\s]/g, ''); return !n || G.test(String(u.toName || '').trim()); });
+      if (!need.length) return;
+      need.forEach(function (u) { tried[u.id] = 1; });
+      last = Date.now(); b.click();
+    } catch (e) {}
+  }
+  setInterval(run, 2500);
 })();
