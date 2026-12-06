@@ -453,6 +453,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
         else st.msgs[i].t += '\n(شاشة «' + a.label + '» غير متاحة لصلاحيتك.)';
       }
       else if (a.type === 'addVendor') { if (typeof vendorQuick === 'function') vendorQuick(); }
+      else if (a.type === 'remind') remindNow(st.msgs[i]);
     } catch (e) {}
   }
   var css = document.createElement('style');
@@ -472,6 +473,9 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     '.ai-f textarea{flex:1;resize:none;height:42px;max-height:120px;border:1px solid var(--line-2);border-radius:10px;padding:10px;font:inherit;font-size:14px;outline:none}' +
     '.ai-f button{background:var(--accent);color:var(--accent-ink);border:0;border-radius:10px;padding:0 16px;font:inherit;font-weight:700;cursor:pointer}.ai-f button:disabled{opacity:.5}' +
     '.ai-dots{align-self:flex-end;color:var(--ink-3);font-size:13px}' +
+    '.ai-sb h5{font-size:13px;color:var(--accent);margin:0 0 6px}.ai-sr{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}.ai-sr span{color:var(--ink-3);flex:none}.ai-sr b{text-align:end}.ai-sr .field{width:150px;padding:6px 9px;font-weight:700;text-align:end}' +
+    '.ai-sw{margin-top:8px;font-size:12px;border-radius:8px;padding:5px 9px;background:var(--warn-soft);color:var(--warn)}.ai-sw.bad{background:var(--bad-soft);color:var(--bad)}.ai-sbt{display:flex;gap:8px;margin-top:10px}.ai-sbt .btn{margin-top:0!important}.ai-sbt .primary{flex:1}' +
+    '.ai-ok{background:var(--ok-soft);color:var(--ok);border-radius:10px;padding:9px 11px!important;border-top:0!important;line-height:1.8}.ai-pk button{display:flex;justify-content:space-between;gap:10px;width:100%;margin-top:6px;padding:8px 10px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:inherit;font:inherit;font-size:13px;cursor:pointer;text-align:start}.ai-pk button span{color:var(--ink-3);font-size:12px;white-space:nowrap}' +
     '.ai-act{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line-2);font-size:12.5px;color:var(--ink-2)}.ai-act .btn{margin-top:8px}' +
     '.ai-f .ic{flex:0 0 40px;width:40px;height:42px;background:transparent;color:var(--ink-2);border:1px solid var(--line-2);padding:0;font-size:17px;font-weight:400;line-height:1}.ai-f textarea{min-width:0}.ai-f [data-send]{flex:0 0 auto;height:42px}.ai-f .ic.on{background:var(--bad);color:#fff;border-color:var(--bad)}' +
     '@media(max-width:720px){.ai-box{left:0;bottom:0;width:100vw;height:100%;border-radius:0}.ai-fab .lbl{display:none}.ai-fab{padding:11px}}';
@@ -486,13 +490,96 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     var c = document.querySelector('#chatFab'), r = c && !c.hidden ? c.getBoundingClientRect() : null, up = !!r && r.width > 0 && r.height > 0;
     fab.style.bottom = up ? Math.max(18, Math.round(window.innerHeight - r.top) + 12) + 'px' : 'max(18px,env(safe-area-inset-bottom,0px))';
   }
+  /* بطاقة طلب تحويل جهّزه المساعد: تُرفع بعد تأكيد المستخدم */
+  function subHtml(m, i) {
+    var a = m.act; if (!a) return '';
+    if (a.type === 'pick') return '<div class="ai-act ai-pk">' + a.options.map(function (o, k) { return '<button type="button" data-pk="' + i + ':' + k + '"><b>' + h(o.name) + '</b><span>' + h(o.bank) + ' ••••' + h(o.tail) + '</span></button>'; }).join('') + (a.more ? '<div class="hint">و' + a.more + ' آخرين — اكتب الاسم بدقة أكثر.</div>' : '') + '</div>';
+    if (a.type === 'confirm') {
+      if (m.cancel) return '<div class="ai-act"><div class="hint">لم يُؤكَّد شيء.</div></div>';
+      return '<div class="ai-act ai-sb"><h5>حوالات بانتظار تأكيد الاستلام</h5>' + a.items.slice(0, 12).map(function (x) { return '<div class="ai-sr"><span>' + h(x.vendor) + '</span><b class="num">' + money(x.amount) + '</b></div>'; }).join('') + (a.items.length > 12 ? '<div class="hint">و' + (a.items.length - 12) + ' أخرى</div>' : '') +
+        (m.done ? '<div class="ai-sw' + (m.bad ? ' bad' : '') + '" style="' + (m.bad ? '' : 'background:var(--ok-soft);color:var(--ok)') + '">' + h(m.done) + '</div>' : '<div class="ai-sbt"><button type="button" class="btn primary sm" data-cf="' + i + '"' + (m.sending ? ' disabled' : '') + '>' + (m.sending ? 'جارٍ التأكيد…' : '✓ تأكيد الاستلام (' + a.items.length + ')') + '</button><button type="button" class="btn ghost sm" data-sx="' + i + '">إلغاء</button></div>') + '</div>';
+    }
+    if (a.type === 'setPerm') {
+      var pd = a.draft, pr = function (k, v) { return '<div class="ai-sr"><span>' + k + '</span><b>' + v + '</b></div>'; };
+      if (m.cancel) return '<div class="ai-act"><div class="hint">أُلغي التعديل، لم يتغير شيء.</div></div>';
+      if (m.sent) return '<div class="ai-act ai-ok">✓ ' + (pd.on ? 'فُعّلت' : 'أُوقفت') + ' «' + h(pd.permName) + '» للمستخدم <b>' + h(pd.fullName) + '</b><div class="hint">تسري عنده من دخوله القادم أو بعد تحديث الشاشة.</div></div>';
+      return '<div class="ai-act ai-sb"><h5>تعديل صلاحية مستخدم</h5>' + pr('المستخدم', h(pd.fullName) + ' <span class="mono" dir="ltr">(' + h(pd.username) + ')</span>') + pr('المسمّى', h(pd.roleName)) + (pd.branches.length ? pr('الفروع', h(pd.branches.join('، '))) : '') +
+        pr('الصلاحية', h(pd.permName)) + pr('التغيير', pd.on ? 'موقوفة ← <span style="color:var(--ok)">مفعّلة</span>' : 'مفعّلة ← <span style="color:var(--bad,#c0392b)">موقوفة</span>') + (m.serr ? '<div class="ai-sw bad">' + h(m.serr) + '</div>' : '') +
+        '<div class="ai-sbt"><button type="button" class="btn primary sm" data-sp="' + i + '"' + (m.sending ? ' disabled' : '') + '>' + (m.sending ? 'جارٍ الحفظ…' : '✓ تأكيد التعديل') + '</button><button type="button" class="btn ghost sm" data-sx="' + i + '">إلغاء</button></div></div>';
+    }
+    if (a.type === 'addUser') {
+      var ud = a.draft, ur = function (k, v) { return '<div class="ai-sr"><span>' + k + '</span><b>' + v + '</b></div>'; };
+      if (m.cancel) return '<div class="ai-act"><div class="hint">أُلغيت الإضافة.</div></div>';
+      if (m.sent) return '<div class="ai-act ai-ok">✓ أُضيف المستخدم <b>' + h(ud.fullName) + '</b><br>اسم الدخول: <b class="mono" dir="ltr">' + h(m.sent.username) + '</b><br>كلمة المرور: <b class="mono" dir="ltr">' + h(m.sent.password) + '</b><br><button type="button" class="btn ghost sm" data-ucp="' + i + '">نسخ بيانات الدخول</button><div class="hint">تظهر كلمة المرور هنا مرة واحدة. أرسلها للمستخدم واطلب منه تغييرها.</div></div>';
+      return '<div class="ai-act ai-sb"><h5>مستخدم جديد جاهز للإضافة</h5>' + ur('الاسم', h(ud.fullName)) + ur('اسم الدخول', '<span class="mono" dir="ltr">' + h(ud.username) + '</span>') + ur('الصلاحية', h(ud.title || ud.roleName)) +
+        (ud.choose && ud.choose.length ? '<div class="ai-sr"><span>الفرع</span><select class="field" data-ubr="' + i + '"><option value="">اختر الفرع…</option>' + ud.choose.map(function (b) { return '<option>' + h(b) + '</option>'; }).join('') + '</select></div>' : (ud.branches.length ? ur('الفروع', h(ud.branches.join('، '))) : '')) +
+        (ud.like ? '<div class="ai-sw">نفس صلاحيات وفروع: ' + h(ud.like) + '</div>' : '') + '<div class="ai-sw">كلمة المرور يولّدها النظام وتظهر بعد الإضافة.</div>' + (m.serr ? '<div class="ai-sw bad">' + h(m.serr) + '</div>' : '') +
+        '<div class="ai-sbt"><button type="button" class="btn primary sm" data-au="' + i + '"' + (m.sending ? ' disabled' : '') + '>' + (m.sending ? 'جارٍ الإضافة…' : '✓ تأكيد وإضافة') + '</button><button type="button" class="btn ghost sm" data-sx="' + i + '">إلغاء</button></div></div>';
+    }
+    if (a.type !== 'submit') return '';
+    var d = a.draft, row = function (k, v) { return '<div class="ai-sr"><span>' + k + '</span><b>' + v + '</b></div>'; };
+    if (m.sent) return '<div class="ai-act ai-ok">✓ تم رفع الطلب <b class="mono">' + h(m.sent.id) + '</b><br>' + h(d.name) + ' · <span class="num">' + money(d.amount) + '</span> ر.س' + (m.sent.approval ? '<br>بانتظار الاعتماد.' : '<br>وصل لمسؤول التحويلات.') + '</div>';
+    if (m.cancel) return '<div class="ai-act"><div class="hint">أُلغي الطلب، لم يُرفع شيء.</div></div>';
+    return '<div class="ai-act ai-sb"><h5>طلب تحويل جاهز للرفع</h5>' + row('المورد', h(d.name)) +
+      '<div class="ai-sr"><span>المبلغ</span><input class="field num" data-sa="' + i + '" inputmode="decimal" dir="ltr" value="' + h(money(d.amount)) + '" aria-label="المبلغ"></div>' +
+      (d.branches && d.branches.length ? '<div class="ai-sr"><span>الفرع</span><select class="field" data-sbr="' + i + '"><option value="">اختر الفرع…</option>' + d.branches.map(function (b) { return '<option' + (b === d.branch ? ' selected' : '') + '>' + h(b) + '</option>'; }).join('') + '</select></div>' : row('الفرع', h(d.branch))) +
+      row('الحساب', h(d.bank) + ' ••••' + h(d.tail)) + row('السبب', h(d.reason + (d.pct ? ' ' + d.pct + '%' : ''))) + (d.inv ? row('الفاتورة', h(d.inv)) : '') + (d.notes ? row('ملاحظات', h(d.notes)) : '') +
+      (d.last ? '<div class="ai-sw">آخر طلب لهذا المورد: <span class="num">' + money(d.last.amount) + '</span> بتاريخ ' + h(d.last.date) + ' · ' + h(d.last.status) + '</div>' : '') +
+      (m.warn ? '<div class="ai-sw bad">' + m.warn.map(h).join('<br>') + '</div>' : '') + (m.serr ? '<div class="ai-sw bad">' + h(m.serr) + '</div>' : '') +
+      '<div class="ai-sbt"><button type="button" class="btn primary sm" data-sb="' + i + '"' + (m.sending ? ' disabled' : '') + '>' + (m.sending ? 'جارٍ الرفع…' : m.warn ? 'تأكيد رغم التنبيه وإرسال' : '✓ تأكيد وإرسال') + '</button><button type="button" class="btn ghost sm" data-sx="' + i + '">إلغاء</button></div></div>';
+  }
+  function pending() { for (var k = st.msgs.length - 1; k >= 0; k--) { var m = st.msgs[k]; if (m.r === 'u') continue; return m.act && (((m.act.type === 'submit' || m.act.type === 'addUser' || m.act.type === 'setPerm') && !m.sent) || (m.act.type === 'confirm' && !m.done)) && !m.cancel ? k : -1; } return -1; }
+  function permSend(i) {
+    var m = st.msgs[i]; if (!m || !m.act || m.act.type !== 'setPerm' || m.sending || m.sent || m.cancel) return;
+    var d = m.act.draft; m.serr = ''; m.sending = true; draw();
+    call('aiSetPerm', S.token, { username: d.username, perm: d.perm, on: d.on }).then(function (r) {
+      m.sending = false; m.sent = r; try { if (Array.isArray(r.users)) S.users = r.users; } catch (e) {}
+      draw(); say('تم تعديل الصلاحية.');
+    }, function (e) { m.sending = false; m.serr = (e && e.message) || 'تعذّر التعديل.'; draw(); });
+  }
+  function userSend(i) {
+    var m = st.msgs[i]; if (!m || !m.act || m.act.type !== 'addUser' || m.sending || m.sent || m.cancel) return;
+    var d = m.act.draft, sel = box.querySelector('[data-ubr="' + i + '"]');
+    if (sel) { if (!sel.value) { m.serr = 'اختر الفرع.'; return draw(); } d.branches = [sel.value]; d.choose = []; }
+    m.serr = ''; m.sending = true; draw();
+    call('aiAddUser', S.token, { username: d.username, fullName: d.fullName, role: d.role, branches: d.branches, perms: d.perms, title: d.title }).then(function (r) {
+      m.sending = false; m.sent = { username: r.username, password: r.password }; try { if (Array.isArray(r.users)) S.users = r.users; } catch (e) {}
+      draw(); say('تمت إضافة المستخدم. بيانات الدخول ظاهرة على الشاشة.');
+    }, function (e) { m.sending = false; m.serr = (e && e.message) || 'تعذّرت الإضافة.'; draw(); });
+  }
+  function confSend(i) {
+    var m = st.msgs[i]; if (!m || !m.act || m.act.type !== 'confirm' || m.sending || m.done || m.cancel) return;
+    m.sending = true; draw(); var okN = 0, bad = [];
+    m.act.items.reduce(function (p, x) { return p.then(function () { return call('confirmReceipt', S.token, x.id).then(function () { okN++; }, function (e) { bad.push(x.id + ': ' + e.message); }); }); }, Promise.resolve())
+      .then(function () { m.sending = false; m.bad = !okN; m.done = (okN ? '✓ أُكّد استلام ' + okN + ' حوالة' : 'لم يُؤكَّد شيء') + (bad.length ? ' — تعذّر: ' + bad.slice(0, 3).join('؛ ') : '') + '.'; draw(); say(okN ? 'تم تأكيد الاستلام.' : 'تعذّر التأكيد.'); try { typeof loadData === 'function' && loadData(true); } catch (e) {} });
+  }
+  function subSend(i) {
+    var m = st.msgs[i]; if (!m || !m.act || m.sending || m.sent || m.cancel) return;
+    var d = m.act.draft, inp = box.querySelector('[data-sa="' + i + '"]'), sel = box.querySelector('[data-sbr="' + i + '"]');
+    if (inp) { var v = Number(String(inp.value).replace(/[٠-٩]/g, function (c) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[,\s]/g, '')); if (!(v > 0)) { m.serr = 'اكتب مبلغاً صحيحاً.'; return draw(); } d.amount = v; }
+    if (sel) d.branch = sel.value;
+    if (!d.branch) { m.serr = 'اختر الفرع.'; return draw(); }
+    m.serr = ''; m.sending = true; draw();
+    call('aiSubmit', S.token, { key: d.key, amount: d.amount, branch: d.branch, reason: d.reason, pct: d.pct, inv: d.inv, notes: d.notes, ok: !!m.warn }).then(function (r) {
+      m.sending = false;
+      if (r && r.warn) { m.warn = r.warn; draw(); say('يوجد تنبيه على هذا الطلب. راجعه ثم أكّد.'); return; }
+      m.sent = r; m.warn = null; draw(); say('تم رفع الطلب.');
+      try { typeof loadData === 'function' && loadData(true); } catch (e) {}
+    }, function (e) { m.sending = false; m.serr = (e && e.message) || 'تعذّر رفع الطلب.'; draw(); });
+  }
+  function remindNow(m) {
+    if (!m || !m.act || m.act.type !== 'remind' || m.done || m._rm) return; m._rm = 1;
+    var okN = 0, bad = [];
+    m.act.items.reduce(function (p, x) { return p.then(function () { return call('remindTransfer', S.token, x.id).then(function () { okN++; }, function (e) { bad.push(x.id + ': ' + e.message); }); }); }, Promise.resolve())
+      .then(function () { m.done = (okN ? 'أُرسل التذكير لـ ' + okN + ' طلب' : 'لم يُرسل التذكير') + (bad.length ? ' — تعذّر: ' + bad.join('؛ ') : '') + '.'; draw(); });
+  }
   function draw() {
     if (!box) return;
     var b = box.querySelector('.ai-b'), out = '';
     if (!st.msgs.length) out = '<div class="ai-m a">مرحباً، أنا «تم». اسألني عن التحويلات والحوالات والموردين، أو اطلب: الانتقال لشاشة، الوضع الليلي، تذكير المسؤول، سبب عدم ربط إيصال، إضافة مورد من صورة الآيبان (📎)، أو ملف PDF/Excel بأي تقرير.</div><div class="ai-chips">' + CHIPS.map(function (c) { return '<button type="button" data-q="' + h(c) + '">' + h(c) + '</button>'; }).join('') + '</div>';
     st.msgs.forEach(function (m, i) {
       out += m.r === 'u' ? '<div class="ai-m u">' + h(m.t).replace(/\n/g, '<br>') + '</div>'
-        : '<div class="ai-m ' + (m.err ? 'e' : 'a') + '">' + fmt(m.t) + (m.act && m.act.type === 'remind' ? '<div class="ai-act">' + m.act.items.map(function (x) { return h(x.id + ' · ' + x.vendor); }).join('<br>') + (m.done ? '<div class="hint">' + h(m.done) + '</div>' : '<button type="button" class="btn primary sm" data-rm="' + i + '">إرسال التذكير لمسؤول التحويلات (' + m.act.items.length + ')</button>') + '</div>' : '') + (m.act && m.act.type === 'file' ? '<div class="ai-act"><button type="button" class="btn primary sm" data-fl="' + i + '">تنزيل ' + h(m.act.label) + ' (' + (m.act.format === 'pdf' ? 'PDF' : 'Excel') + ')</button>' + (m.done ? '<div class="hint">' + h(m.done) + '</div>' : '') + '</div>' : '') + (m.err ? '' : '<button type="button" class="cp" data-cp="' + i + '">نسخ</button>') + '</div>';
+        : '<div class="ai-m ' + (m.err ? 'e' : 'a') + '">' + fmt(m.t) + (m.act && m.act.type === 'remind' ? '<div class="ai-act">' + m.act.items.map(function (x) { return h(x.id + ' · ' + x.vendor); }).join('<br>') + (m.done ? '<div class="hint">' + h(m.done) + '</div>' : '<div class="hint">جارٍ إرسال التذكير…</div>') + '</div>' : '') + subHtml(m, i) + (m.act && m.act.type === 'file' ? '<div class="ai-act"><button type="button" class="btn primary sm" data-fl="' + i + '">تنزيل ' + h(m.act.label) + ' (' + (m.act.format === 'pdf' ? 'PDF' : 'Excel') + ')</button>' + (m.done ? '<div class="hint">' + h(m.done) + '</div>' : '') + '</div>' : '') + (m.err ? '' : '<button type="button" class="cp" data-cp="' + i + '">نسخ</button>') + '</div>';
     });
     if (st.busy) out += '<div class="ai-dots">يبحث في البيانات…</div>';
     b.innerHTML = out; b.scrollTop = b.scrollHeight;
@@ -529,8 +616,21 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       box.querySelector('form').onsubmit = function (ev) { ev.preventDefault(); ask(ta.value); };
       ta.onkeydown = function (ev) { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ask(ta.value); } };
       ta.oninput = function () { ta.style.height = '42px'; ta.style.height = Math.min(120, ta.scrollHeight + 2) + 'px'; };
+      box.querySelector('.ai-b').addEventListener('input', function (ev) {
+        var t = ev.target, ia = t.getAttribute && t.getAttribute('data-sa'), ib = t.getAttribute && t.getAttribute('data-sbr');
+        if (ia != null) { var mm = st.msgs[Number(ia)], vv = Number(String(t.value).replace(/[٠-٩]/g, function (c) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[,\s]/g, '')); if (mm && mm.act && mm.act.draft && vv > 0) mm.act.draft.amount = vv; }
+        if (ib != null) { var mb = st.msgs[Number(ib)]; if (mb && mb.act && mb.act.draft) mb.act.draft.branch = t.value; }
+      });
       box.querySelector('.ai-b').addEventListener('click', function (ev) {
         var q = ev.target.closest('[data-q]'), c = ev.target.closest('[data-cp]');
+        var sbB = ev.target.closest('[data-sb]'), sxB = ev.target.closest('[data-sx]'), pkB = ev.target.closest('[data-pk]');
+        if (sbB) return subSend(Number(sbB.getAttribute('data-sb')));
+        var cfB = ev.target.closest('[data-cf]'); if (cfB) return confSend(Number(cfB.getAttribute('data-cf')));
+        var spB = ev.target.closest('[data-sp]'); if (spB) return permSend(Number(spB.getAttribute('data-sp')));
+        var auB = ev.target.closest('[data-au]'); if (auB) return userSend(Number(auB.getAttribute('data-au')));
+        var ucB = ev.target.closest('[data-ucp]'); if (ucB) { var um = st.msgs[Number(ucB.getAttribute('data-ucp'))]; if (um && um.sent) { var tx = 'اسم الدخول: ' + um.sent.username + '\nكلمة المرور: ' + um.sent.password; (navigator.clipboard ? navigator.clipboard.writeText(tx) : Promise.reject()).then(function () { ucB.textContent = 'تم النسخ'; }, function () { ucB.textContent = 'تعذّر النسخ'; }); } return; }
+        if (sxB) { var cm = st.msgs[Number(sxB.getAttribute('data-sx'))]; if (cm && !cm.sent && !cm.done) { cm.cancel = true; draw(); } return; }
+        if (pkB) { var pp = pkB.getAttribute('data-pk').split(':'), pm = st.msgs[Number(pp[0])], po = pm && pm.act && pm.act.options && pm.act.options[Number(pp[1])]; if (po) { pm.act = { type: 'submit', draft: po }; pm.t = 'جهّزت الطلب. راجعه ثم أكّد الإرسال.'; draw(); } return; }
         if (q) ask(q.getAttribute('data-q'));
         var fl = ev.target.closest('[data-fl]');
         if (fl && !fl.disabled && window.aiFileGet) {
@@ -553,6 +653,12 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   function ask(q) {
     q = String(q || '').trim();
     if (!q || st.busy) return;
+    /* بطاقة طلب بانتظار التأكيد: «أرسل/نعم» تؤكد و«لا/إلغاء» تلغي، دون سؤال المساعد من جديد */
+    var pi = pending();
+    if (pi >= 0 && q.length <= 14) {
+      var yes = /^(أرسل|ارسل|ارسله|أرسله|نعم|اي|إي|ايوه|أيوه|ايوا|أكد|اكد|تأكيد|تاكيد|تمام|موافق|ارفع|ارفعه)[\s.!،]*$/.test(q), no = /^(لا|إلغاء|الغاء|الغ|ألغ|الغه|ألغه|خلاص لا)[\s.!،]*$/.test(q);
+      if (yes || no) { st.msgs.push({ r: 'u', t: q }); var ta0 = box.querySelector('textarea'); ta0.value = ''; if (yes) { var pt = st.msgs[pi].act.type; if (pt === 'confirm') confSend(pi); else if (pt === 'addUser') userSend(pi); else if (pt === 'setPerm') permSend(pi); else subSend(pi); } else { st.msgs[pi].cancel = true; draw(); } return; }
+    }
     var hist = st.msgs.filter(function (m) { return !m.err; }).slice(-8).map(function (m) { return { r: m.r, t: m.t }; });
     st.msgs.push({ r: 'u', t: q }); st.busy = true;
     var ta = box.querySelector('textarea'); ta.value = ''; ta.style.height = '42px';
@@ -2907,13 +3013,15 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         /* إعداد «اعتماد مباشر للإيصالات بدون طلب»: ما عُرف فرعه ومبلغه وليس له طلب يُسجَّل في حوالات الفرع دون تعميد */
         var direct = false; try { direct = !!(S.settings.pro && S.settings.pro.rcDirect); } catch (e) {}
         if (direct) ok = ok.concat(mine.filter(function (r) { return r.status === 'none' && !r.result && !r.requestId && !r.incoming && r.fromB && r.amount > 0 && r.parsed; }));
+        /* الإيداع الوارد لحساب فرع معروف (مثل إيداع الشبكات) ليس له طلب أصلاً: يُسجَّل مباشرة كبقية الإيصالات دون تعميد */
+        ok = ok.concat(mine.filter(function (r) { return r.status === 'in' && !r.result && r.incoming && r.ownB && !r.otherB && r.amount > 0 && r.parsed && ok.indexOf(r) < 0; }));
         done = await applyAuto(ok);
       }
       var rev = mine.filter(function (r) { return !r.result && r.status !== 'dup'; }).length;
       try { logSync(); } catch (e) {}
       IB.last = { t: Date.now(), n: files.length, done: done, rev: rev, dup: dups.length };
       try { S.view === 'match' && drawReceipts(); } catch (e) {}
-      toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' على طلباته' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : ''), !done && !rev);
+      toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' تلقائياً' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : ''), !done && !rev);
       try { window.ntfAdd && rev && ntfAdd([{ k: 'إيصالات للمراجعة', x: rev + ' إيصال سُحب من المجلد وينتظر المراجعة', t: Date.now() }]); } catch (e) {}
     } catch (e) {
     } finally {
@@ -3836,4 +3944,104 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function obs() { try { new MutationObserver(function (m) { if (q) return; if (m.every(function (x) { return x.target.closest && x.target.closest('#brSum'); })) return; q = 1; setTimeout(function () { q = 0; draw(); }, 120); }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
   window.tammBrSum = { draw: draw, reset: function () { cache = {}; } };
+})();
+
+/* شريط التنقل السفلي على الجوال: يُنقل خارج الترويسة اللاصقة حتى لا يتحرك مع التمرير في سفاري */
+(function () {
+  if (window.__navOut) return; window.__navOut = 1;
+  var mq = window.matchMedia('(max-width:720px)');
+  function place() {
+    var nav = document.getElementById('tabs'), top = document.querySelector('header.top'); if (!nav || !top) return;
+    var host = top.parentNode;
+    if (mq.matches) { if (nav.parentNode !== host) host.appendChild(nav); }
+    else if (nav.parentNode !== top) top.appendChild(nav);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
+  try { mq.addEventListener('change', place); } catch (e) { try { mq.addListener(place); } catch (x) {} }
+  setTimeout(place, 800); setTimeout(place, 3000);
+})();
+
+/* ===== شاشة الحوالات على الجوال: سطر مختصر لكل حوالة (الاسم والمبلغ + إرسال وطباعة)، والتفاصيل عند الطلب ===== */
+(function () {
+  if (window.__mvCompact) return; window.__mvCompact = 1;
+  var mq = window.matchMedia('(max-width:720px)'), openIds = {};
+  function esc2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function mvOf(id) { try { return ((S.mv && S.mv.list) || []).find(function (x) { return x.id === id; }) || null; } catch (e) { return null; } }
+  function tell(m, bad) { try { toast(m, !!bad); } catch (e) {} }
+  async function fileOf(id) {
+    var r = await call('getMovementFile', S.token, id), bin = atob(r.data), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new File([u], r.name || (id + '.pdf'), { type: r.mime || 'application/octet-stream' });
+  }
+  function download(f) { var a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(function () { a.remove(); }, 500); }
+  async function send(id, tr, btn) {
+    var wa = tr.querySelector('[data-mwa]'); if (wa) return wa.click();
+    btn.disabled = true;
+    try {
+      var f = await fileOf(id), m = mvOf(id), txt = m ? 'إيصال حوالة ' + id + ' · ' + (Number(m.amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' ر.س' : 'إيصال حوالة ' + id;
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], text: txt }); } catch (e) { if (!e || e.name !== 'AbortError') download(f); } }
+      else { download(f); tell('نُزّل الإيصال على الجهاز لترسله.'); }
+    } catch (e) { tell((e && e.message) || 'تعذّر تجهيز الإيصال.', true); }
+    btn.disabled = false;
+  }
+  async function print(id, btn) {
+    btn.disabled = true;
+    try {
+      var f = await fileOf(id), url = URL.createObjectURL(f);
+      if (/^image\//.test(f.type)) {
+        var box = document.createElement('div'); box.id = 'mvPrint'; box.innerHTML = '<img alt="">';
+        var img = box.firstChild; document.body.appendChild(box);
+        await new Promise(function (ok) { img.onload = ok; img.onerror = ok; img.src = url; });
+        document.documentElement.classList.add('mv-printing');
+        var done = function () { document.documentElement.classList.remove('mv-printing'); box.remove(); window.removeEventListener('afterprint', done); };
+        window.addEventListener('afterprint', done); setTimeout(done, 60000);
+        window.print();
+      } else {
+        var fr = document.createElement('iframe'); fr.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0'; fr.src = url; document.body.appendChild(fr);
+        var okp = false;
+        await new Promise(function (ok) { fr.onload = ok; setTimeout(ok, 2500); });
+        try { fr.contentWindow.focus(); fr.contentWindow.print(); okp = true; } catch (e) {}
+        setTimeout(function () { fr.remove(); }, 60000);
+        if (!okp) { download(f); tell('الإيصال ملف PDF: نُزّل على الجهاز لتطبعه.'); }
+      }
+    } catch (e) { tell((e && e.message) || 'تعذّرت طباعة الإيصال.', true); }
+    btn.disabled = false;
+  }
+  function undo() { document.querySelectorAll('#mList tr.mvc').forEach(function (tr) { var h = tr.querySelector('td.mvc-h'); h && h.remove(); tr.classList.remove('mvc', 'open'); }); }
+  function run() {
+    var list = document.getElementById('mList'); if (!list) return;
+    if (!mq.matches) return undo();
+    list.querySelectorAll('table.tbl tbody tr:not(.mv-day):not(.mv-rec):not(.mvc)').forEach(function (tr) {
+      var idc = tr.querySelector('td.mono'); if (!idc) return;
+      var id = idc.textContent.trim(); if (!/^M-/.test(id)) return;
+      var m = mvOf(id), nb = tr.querySelector('td.wrap b'), ab = tr.querySelector('td.num b'), has = !!tr.querySelector('[data-mf]');
+      var dir = 'out'; try { dir = S.mv.dir || 'out'; } catch (e) {}
+      var br = m ? (dir === 'out' ? m.fromBranch : m.toBranch) || '' : '', d = m ? String(m.date || '').slice(0, 10) : '', dm = d ? d.slice(8, 10) + '-' + d.slice(5, 7) : '';
+      var td = document.createElement('td'); td.className = 'mvc-h'; td.setAttribute('data-l', '');
+      td.innerHTML = '<span class="mvc-i"><svg class="ic"><use href="#i-receipt"/></svg></span>' +
+        '<span class="mvc-m"><b>' + esc2(nb ? nb.textContent.trim() : (m && m.toName) || 'حوالة') + '</b><span class="mvc-a num">' + esc2(ab ? ab.textContent.trim() : '') + ' <small>ر.س</small></span><span class="mvc-x">' + esc2([br, dm].filter(Boolean).join(' · ')) + '</span></span>' +
+        '<span class="mvc-b">' + (has ? '<button type="button" class="btn ghost sm" data-mvs>إرسال</button><button type="button" class="btn ghost sm" data-mvp>طباعة</button>' : '') + '<button type="button" class="btn ghost sm mvc-t" data-mvt aria-label="التفاصيل">⌄</button></span>';
+      tr.appendChild(td); tr.classList.add('mvc'); if (openIds[id]) tr.classList.add('open');
+      var s = td.querySelector('[data-mvs]'), p = td.querySelector('[data-mvp]'), t = td.querySelector('[data-mvt]');
+      s && (s.onclick = function () { send(id, tr, s); });
+      p && (p.onclick = function () { print(id, p); });
+      t.onclick = function () { var on = tr.classList.toggle('open'); if (on) openIds[id] = 1; else delete openIds[id]; t.textContent = on ? '⌃' : '⌄'; };
+      if (openIds[id]) t.textContent = '⌃';
+    });
+  }
+  var st = document.createElement('style');
+  st.textContent = '@media(max-width:720px){#mList .tbl tr.mvc{display:flex;flex-direction:column;padding:9px 12px}#mList .tbl tr.mvc>td:not(.mvc-h){display:none}#mList .tbl tr.mvc.open>td:not(.mvc-h){display:flex}' +
+    '#mList .tbl tr.mvc>td.mvc-h{order:-1;display:flex;align-items:center;gap:10px;padding:0;justify-content:flex-start;text-align:start}#mList .tbl tr.mvc.open>td.mvc-h{padding-bottom:8px;margin-bottom:6px;border-bottom:1px dashed var(--line)}' +
+    '.mvc-i{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}.mvc-i .ic{width:20px;height:20px}html[data-theme=dark] .mvc-i{background:rgba(71,198,255,.1);color:var(--glow)}' +
+    '.mvc-m{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:start}.mvc-m b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mvc-a{font-weight:700;font-size:14px}.mvc-a small{font-weight:400;font-size:10.5px;color:var(--ink-3)}.mvc-x{font-size:10.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.mvc-b{flex:none;display:flex;gap:4px}.mvc-b .btn{padding:6px 8px;min-height:0;font-size:12px}.mvc-b .mvc-t{padding:6px 10px}}' +
+    '#mvPrint{display:none}@media print{html.mv-printing body>*{display:none!important}html.mv-printing #mvPrint{display:block!important}html.mv-printing #mvPrint img{max-width:100%;max-height:100vh;display:block;margin:0 auto}}';
+  document.head.appendChild(st);
+  function hook() {
+    var v = document.getElementById('view'); if (!v) return setTimeout(hook, 500);
+    var tm = 0; new MutationObserver(function () { clearTimeout(tm); tm = setTimeout(run, 60); }).observe(v, { childList: true, subtree: true });
+    run();
+  }
+  hook();
+  try { mq.addEventListener('change', run); } catch (e) {}
 })();
