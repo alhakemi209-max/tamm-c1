@@ -2975,33 +2975,71 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var DONE_K = 'tamm_inbox_done', DONE = null;
   function fkey(f) { var s = String(f.path).toLowerCase() + '|' + f.size + '|' + f.mtime, h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + s.length.toString(36); }
   function doneSet() { if (!DONE) { DONE = {}; try { (localStorage.getItem(DONE_K) || '').split(',').forEach(function (k) { k && (DONE[k] = 1); }); } catch (e) {} } return DONE; }
-  function markDone(k) { k && (doneSet()[k] = 1); }
+  function markDone(k) { if (!k) return; doneSet()[k] = 1; try { IB.nk && IB.nk[k] && MARKQ.push(IB.nk[k]); } catch (e) {} }
   function saveDone() { try { var a = Object.keys(doneSet()); a.length > 40000 && (a = a.slice(-40000)); localStorage.setItem(DONE_K, a.join(',')); } catch (e) {} }
   async function toFile(f) {
     var r = await nat('inboxRead', f.path); if (!r || !r.ok || !r.data) return null;
     var s = atob(r.data), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
     return { file: new File([u], r.name, { type: r.mime }), hash: await sha256(u.buffer) };
   }
+  /* ===== سحب الإيصالات من المجلد: دفعات متتالية حتى ينتهي كل الجديد، ولا يُترك ملف بسبب خطأ عابر ===== */
+  var BATCH = 40, TRIES = {}, MARKQ = [], STALE_T = 0;
+  function sk(f) { return f.path + '|' + f.size + '|' + f.mtime; }
+  function capsV2() { return !!(window.__tammCaps && window.__tammCaps.inboxV >= 2); }
+  function lim(pr, ms) { return Promise.race([pr, new Promise(function (ok, no) { setTimeout(function () { no(new Error('timeout')); }, ms); })]); }
+  async function flushMarks() {
+    if (!MARKQ.length || !capsV2()) { MARKQ.length = 0; return; }
+    var q = MARKQ.splice(0, MARKQ.length);
+    try { for (var i = 0; i < q.length; i += 500) await lim(nat('inboxMark', q.slice(i, i + 500)), 20000); } catch (e) {}
+  }
+  IB.nk = {};
   async function tick() {
     if (!IB.on || !can() || !caps() || IB.blocked) return;
-    if (IB.busy) { IB.again = true; return; }
-    IB.busy = true;
+    if (IB.busy) { if (Date.now() - (IB.busyAt || 0) > 15 * 60000) IB.busy = false; else { IB.again = true; return; } }
+    IB.busy = true; IB.busyAt = Date.now();
+    var more = false, batch = [];
     try {
-      var L = (await nat('inboxList')) || [];
-      var dn = doneSet();
-      var fresh = L.filter(function (f) { return !IB.seen[f.path + '|' + f.size + '|' + f.mtime] && !dn[fkey(f)]; }).slice(0, 50);
+      var L = (await lim(nat('inboxList'), 60000)) || [];
+      var dn = doneSet(), v2 = capsV2();
+      /* البرنامج يتعلّم ما انتهى أمره فلا يعيده في القائمة */
+      if (v2) { L.forEach(function (f) { if (f.key && dn[fkey(f)]) MARKQ.push(f.key); }); await flushMarks(); }
+      var all = L.filter(function (f) { return !IB.seen[sk(f)] && !dn[fkey(f)]; });
+      IB.left = all.length;
+      /* نسخة ويندوز قديمة ترى أقدم 60 ملفاً فقط: إن كانت كلها منتهية فالجديد محجوب خلفها */
+      if (!v2 && L.length >= 60 && !all.length && Date.now() - STALE_T > 6 * 3600000) { STALE_T = Date.now(); toast('مجلد الإيصالات فيه ملفات قديمة كثيرة، ونسخة ويندوز الحالية لا ترى الجديد خلفها. ثبّت نسخة ويندوز الجديدة ليكتمل السحب.', true); }
+      var fresh = all.slice(0, BATCH); more = all.length > BATCH;
       if (!fresh.length) return;
       paint();
       var files = [], hs = {};
       for (var i = 0; i < fresh.length; i++) {
-        var f = fresh[i]; IB.seen[f.path + '|' + f.size + '|' + f.mtime] = 1;
-        try { var x = await toFile(f); if (!x) { logSet('f:' + fkey(f), f.path, 'bad', 'تعذّرت قراءة الملف من المجلد'); continue; } files.push(x.file); IB.path[x.hash] = fkey(f); (IB.src[x.hash] = IB.src[x.hash] || []).push(f.path); hs[x.hash] = 1; } catch (e) { logSet('f:' + fkey(f), f.path, 'bad', 'تعذّرت قراءة الملف من المجلد'); }
+        var f = fresh[i], k = sk(f), x = null;
+        try { x = await lim(toFile(f), 45000); } catch (e) { x = null; }
+        if (!x) {
+          /* ملف مقفول أو ما زال يُحفظ: يُعاد في المرة القادمة، وبعد خمس محاولات يُسجَّل تعذّره */
+          TRIES[k] = (TRIES[k] || 0) + 1;
+          if (TRIES[k] >= 5) { IB.seen[k] = 1; logSet('f:' + fkey(f), f.path, 'bad', 'تعذّرت قراءة الملف من المجلد'); }
+          continue;
+        }
+        IB.seen[k] = 1; batch.push(k);
+        files.push(x.file); IB.path[x.hash] = fkey(f); IB.nk[fkey(f)] = f.key || ''; (IB.src[x.hash] = IB.src[x.hash] || []).push(f.path); hs[x.hash] = 1;
       }
       if (!files.length) { logSave(); return; }
       var tmp = null;
       if (!$('#rcOut')) { tmp = document.createElement('div'); tmp.id = 'rcOut'; tmp.hidden = true; document.body.appendChild(tmp); }
-      try { await addReceipts(files); } finally { tmp && tmp.remove(); }
+      var before = S.rc.length;
+      try { await lim(addReceipts(files), 12 * 60000); }
+      catch (e) {
+        /* القراءة لم تكتمل: ما لم يدخل القائمة يُعاد سحبه في الدورة القادمة (ثلاث مرات على الأكثر) */
+        if (S.rc.length === before) batch.forEach(function (k) { TRIES[k] = (TRIES[k] || 0) + 1; if (TRIES[k] < 3) delete IB.seen[k]; });
+        more = true; return;
+      }
+      finally { tmp && tmp.remove(); }
       var mine = S.rc.filter(function (r) { return hs[r.hash]; });
+      if (!mine.length) {
+        /* القراءة لم تبدأ (مثلاً تعذّر تحميل قارئ PDF لانقطاع عابر في النت): لا يُعدّ الملف مسحوباً، ويُعاد في الدورة القادمة */
+        batch.forEach(function (k) { delete IB.seen[k]; });
+        return;
+      }
       /* اسم المستفيد يُقرأ من الإيصال قبل التسجيل التلقائي، حتى لا تُسجَّل الحوالة بلا اسم */
       try {
         if (typeof needsName === 'function' && typeof enrichNames === 'function' && mine.some(function (r) { try { return needsName(r); } catch (e) { return false; } })) {
@@ -3032,8 +3070,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       try { window.ntfAdd && rev && ntfAdd([{ k: 'إيصالات للمراجعة', x: rev + ' إيصال سُحب من المجلد وينتظر المراجعة', t: Date.now() }]); } catch (e) {}
     } catch (e) {
     } finally {
+      try { await flushMarks(); } catch (e) {}
       IB.busy = false; paint();
-      if (IB.again) { IB.again = false; setTimeout(tick, 400); }
+      if (IB.again || more) { IB.again = false; setTimeout(tick, more ? 800 : 400); }
     }
   }
   async function applyAuto(list) {
@@ -3056,6 +3095,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var L = (S.rc || []).filter(function (r) { return r.result === 'done' && IB.path[r.hash]; });
     for (var i = 0; i < L.length; i++) { markDone(IB.path[L[i].hash]); delete IB.path[L[i].hash]; }
     L.length && saveDone();
+    try { await flushMarks(); } catch (e) {}
   }
   function hook() {
     if (typeof window.renderMatch !== 'function' || typeof window.applyReceipts !== 'function') return false;
@@ -4069,4 +4109,69 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     } catch (e) {}
   }
   setInterval(run, 2500);
+})();
+
+
+/* ===== بطاقة المستخدم: المجموعة التي يطّلع عليها (الكل أو مجموعة واحدة) ===== */
+(function () {
+  if (window.__tammGrp) return; window.__tammGrp = 1;
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var st = document.createElement('style');
+  st.textContent = 'html.np-grp #tabs .tab[data-v=reports]{display:none!important}#ugBox{margin-top:12px}#ugBox .sec-s{margin:6px 0 0}';
+  document.head.appendChild(st);
+  var extra = null;
+  function mount(t) {
+    var f = document.querySelector('#uf'), sel = f && f.querySelector('#ufRole'); if (!f || !sel || f.querySelector('#ugBox')) return;
+    var groups = []; try { groups = (S.settings && S.settings.vendorGroups) || []; } catch (e) {}
+    var cur = (t && t.grp) || '';
+    var box = document.createElement('div'); box.id = 'ugBox';
+    box.innerHTML = '<label class="lbl" for="ugSel">المجموعة التي يطّلع عليها</label><select class="field" id="ugSel"><option value="">الكل</option>' +
+      groups.concat(cur && groups.indexOf(cur) < 0 ? [cur] : []).map(function (g) { return '<option' + (g === cur ? ' selected' : '') + '>' + h(g) + '</option>'; }).join('') + '</select><p class="sec-s" id="ugHint"></p>';
+    var pm = f.querySelector('#pmBox'); if (pm) pm.parentNode.insertBefore(box, pm); else { var acts = f.querySelector('.modal-foot') || f.lastElementChild; f.insertBefore(box, acts); }
+    var s = box.querySelector('#ugSel'), hint = box.querySelector('#ugHint');
+    function draw() {
+      var on = !!(S.C.PERM_DEF && S.C.PERM_DEF[sel.value]); box.hidden = !on;
+      hint.textContent = s.value ? 'يشوف طلبات وحوالات وإيصالات موردي «' + s.value + '» في فرعه فقط، ويرفع لهم فقط. التقارير لا تظهر له.' : 'الكل = يشوف كل مجموعات فرعه.';
+    }
+    s.onchange = draw; sel.addEventListener('change', draw); draw();
+    extra = function () { return box.isConnected ? { grp: box.hidden ? '' : s.value } : null; };
+  }
+  function hook() {
+    if (typeof window.userForm !== 'function' || typeof window.call !== 'function' || !window.tammPerm) return false;
+    if (!window.userForm._ug) {
+      var u0 = window.userForm;
+      window.userForm = function (t) { var r = u0.apply(this, arguments); try { mount(t); } catch (e) {} return r; };
+      for (var k in u0) try { window.userForm[k] = u0[k]; } catch (e) {}
+      window.userForm._ug = 1;
+    }
+    if (!window.call._ug) {
+      var c0 = window.call;
+      window.call = function (fn, tok, a) {
+        if (fn === 'saveUser' && a && typeof a === 'object' && extra) { try { var x = extra(); if (x) arguments[2] = Object.assign({}, a, x); } catch (e) {} }
+        return c0.apply(this, arguments);
+      };
+      for (var j in c0) try { window.call[j] = c0[j]; } catch (e) {}
+      window.call._ug = 1;
+    }
+    return true;
+  }
+  var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 300);
+  setInterval(function () { try { document.documentElement.classList.toggle('np-grp', !!(S.user && S.user.grp)); } catch (e) {} }, 1200);
+})();
+
+/* ===== محاسب أكثر من فرع: اختيار «الإجمالي» أو فرع بعينه في بطاقة الرصيد ===== */
+(function () {
+  if (window.__heroPick) return; window.__heroPick = 1;
+  var st = document.createElement('style');
+  st.textContent = '.hero-pick{display:flex;gap:6px;overflow-x:auto;margin:12px 0 0;padding-bottom:2px;scrollbar-width:none}.hero-pick::-webkit-scrollbar{display:none}' +
+    '.hero-pick button{flex:none;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:inherit;border-radius:99px;padding:6px 13px;font:600 12.5px inherit;font-family:inherit;cursor:pointer;white-space:nowrap}' +
+    '.hero-pick button.on{background:#fff;color:#0B1F3A;border-color:#fff}';
+  document.head.appendChild(st);
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('.hero-pick [data-hb]') : null; if (!b) return;
+    try {
+      S.heroBr = b.getAttribute('data-hb') || '';
+      var sec = b.closest('section.hero'); if (sec && typeof heroHtml === 'function') { var x = sec.querySelector('.hero-pick'), left = x ? x.scrollLeft : 0; sec.outerHTML = heroHtml(); var y = document.querySelector('section.hero .hero-pick'); if (y) y.scrollLeft = left; }
+    } catch (e) {}
+  });
 })();

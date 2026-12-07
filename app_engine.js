@@ -2580,3 +2580,105 @@ API_FNS.branchSummary = 1;
     return s.replace('\nالقواعد:', '\nالقواعد:\n' + lines.join('\n'));
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+
+
+/* ===== مجموعة المستخدم: مستخدم الفرع المقيّد بمجموعة (حلويات/كماليات…) لا يصله إلا طلباتها وحوالاتها وإيصالاتها ===== */
+SCHEMA.users.cols.push(['grp', 'المجموعة المسموحة']);
+(function (G) {
+  const grp_ = function (u) { return u && u._p && u.grp ? String(u.grp) : ''; };
+  const OUT = 'خارج المجموعة المخصصة لحسابك.';
+  function vmap_() { const m = {}; rows_('vendors').forEach(function (v) { m[v.key] = v; }); return m; }
+  function tGrp_(t, vm) { return (t && (t.group || (vm[t.vendorKey] || {}).group)) || ''; }
+  function mGrp_(m, tm, vm, V) {
+    const t = m.requestId ? tm[m.requestId] : null; if (t) return tGrp_(t, vm);
+    let v = null;
+    try { const a = String(m.toAccount || m.toIban || ''); if (a) v = vendorOfAcct_(V, a); } catch (x) {}
+    try { if (!v && m.toName) v = vendorOfName_(V, m.toName); } catch (x) {}
+    return (v && v.group) || '';
+  }
+  function ctx_() { const V = rows_('vendors'), vm = {}, tm = {}; V.forEach(function (v) { vm[v.key] = v; }); rows_('transfers').forEach(function (t) { tm[t.id] = t; }); return { V: V, vm: vm, tm: tm }; }
+  G.userGrp_ = grp_;
+
+  /* الحفظ */
+  let pend = null;
+  const w0 = G.write_;
+  G.write_ = function (e, n) { if (e === 'users' && n && pend && n.username === pend.un) n.grp = pend.v; return w0.apply(this, arguments); };
+  const s0 = G.saveUser;
+  G.saveUser = function (e, n) {
+    n = n || {};
+    const un = String(n.username || '').trim().toLowerCase(), old = rows_('users').find(function (x) { return x.username === un; });
+    let v = old ? old.grp || '' : '';
+    if (n.grp !== undefined) {
+      v = String(n.grp || '').trim();
+      const list = settings_().vendorGroups || DEFAULTS.vendorGroups || [];
+      if (v && list.indexOf(v) < 0) throw new Error('المجموعة «' + v + '» غير معرّفة في الإعدادات.');
+    }
+    if (!PERM_DEF[String(n.role || '')]) v = '';
+    pend = { un: un, v: v };
+    try { return s0.apply(this, arguments); } finally { pend = null; }
+  };
+  const p0 = G.pubUser_;
+  G.pubUser_ = function (u) { const r = p0.apply(this, arguments); try { r.grp = grp_(u); } catch (x) {} return r; };
+  const a0 = G.adminUser_;
+  G.adminUser_ = function (u) { const r = a0.apply(this, arguments); try { r.grp = u && PERM_DEF[u._role || u.role] ? u.grp || '' : ''; } catch (x) {} return r; };
+
+  /* القراءة */
+  const me_ = function (e) { try { return auth_(e); } catch (x) { return null; } };
+  const g0 = G.getData;
+  G.getData = function (e) {
+    const r = g0.apply(this, arguments), g = grp_(me_(e));
+    if (r && g && Array.isArray(r.transfers)) { const vm = vmap_(); r.transfers = r.transfers.filter(function (t) { return tGrp_(t, vm) === g; }); }
+    return r;
+  };
+  const m0 = G.getMovements;
+  G.getMovements = function (e) {
+    const r = m0.apply(this, arguments), g = grp_(me_(e));
+    if (!g || !Array.isArray(r)) return r;
+    const c = ctx_(); return r.filter(function (m) { return mGrp_(m, c.tm, c.vm, c.V) === g; });
+  };
+  const c0 = G.canSee_;
+  G.canSee_ = function (u, t) { const r = c0.apply(this, arguments); const g = grp_(u); if (g && t && tGrp_(t, vmap_()) !== g) throw new Error('هذا الطلب ' + OUT); return r; };
+  const mf0 = G.getMovementFile;
+  G.getMovementFile = function (e, id) {
+    const g = grp_(me_(e));
+    if (g) { const m = rows_('movements').find(function (x) { return x.id === String(id || ''); }), c = ctx_(); if (m && mGrp_(m, c.tm, c.vm, c.V) !== g) throw new Error('هذه الحوالة ' + OUT); }
+    return mf0.apply(this, arguments);
+  };
+  const b0 = G.branchSummary;
+  if (typeof b0 === 'function') G.branchSummary = function (e) {
+    const r = b0.apply(this, arguments), g = grp_(me_(e));
+    if (!g || !r) return r;
+    const c = ctx_(), mm = {}; rows_('movements').forEach(function (m) { mm[m.id] = m; });
+    r.up = (r.up || []).filter(function (x) { return tGrp_(c.tm[x.id], c.vm) === g; });
+    r.paid = (r.paid || []).filter(function (x) { return mm[x.id] && mGrp_(mm[x.id], c.tm, c.vm, c.V) === g; });
+    r.avg = null; return r;
+  };
+  ['getReport'].forEach(function (fn) { const f0 = G[fn]; if (typeof f0 === 'function') G[fn] = function (e) { if (grp_(me_(e))) throw new Error('التقارير تشمل كل المجموعات، فهي غير متاحة لحساب مخصص لمجموعة واحدة.'); return f0.apply(this, arguments); }; });
+
+  /* الرفع: لمجموعته فقط */
+  const sb0 = G.submitBatch;
+  G.submitBatch = function (e, n) {
+    const g = grp_(me_(e));
+    if (g && n) {
+      const V = rows_('vendors'), list = settings_().vendorGroups || DEFAULTS.vendorGroups || [];
+      (n.rows || []).forEach(function (N) {
+        if (!N) return;
+        const P = findVendor_(V, String(N.vendorId || ''), String(N.vendorName || '')), have = (P && P.group) || groupOf_(N.group, list) || '';
+        if (have && have !== g) throw new Error('حسابك مخصص لمجموعة «' + g + '»، والمورد «' + String((P && P.name) || N.vendorName || '') + '» من مجموعة «' + have + '».');
+        N.group = g;
+      });
+      n.group = g;
+    }
+    return sb0.apply(this, arguments);
+  };
+
+  /* المساعد */
+  const d0 = G.aiData_;
+  G.aiData_ = function (u) {
+    const D = d0.apply(this, arguments), g = grp_(u);
+    if (g) { const c = ctx_(); D.T = (D.T || []).filter(function (t) { return tGrp_(t, c.vm) === g; }); D.M = (D.M || []).filter(function (m) { return mGrp_(m, c.tm, c.vm, c.V) === g; }); }
+    return D;
+  };
+  const y0 = G.aiSys_;
+  if (typeof y0 === 'function') G.aiSys_ = function (u) { let s = y0.apply(this, arguments); const g = grp_(u); if (g) s = s.replace('\nالقواعد:', '\nالقواعد:\n- هذا المستخدم مخصص لمجموعة «' + g + '» فقط: لا يرى ولا يرفع إلا لمورديها، ولا تقارير له. النظام لا يعطيك غيرها.'); return s; };
+})(typeof window !== 'undefined' ? window : globalThis);
