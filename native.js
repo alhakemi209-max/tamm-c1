@@ -4065,7 +4065,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var dir = 'out'; try { dir = S.mv.dir || 'out'; } catch (e) {}
       var br = m ? (dir === 'out' ? m.fromBranch : m.toBranch) || '' : '', d = m ? String(m.date || '').slice(0, 10) : '', dm = d ? d.slice(8, 10) + '-' + d.slice(5, 7) : '';
       var td = document.createElement('td'); td.className = 'mvc-h'; td.setAttribute('data-l', '');
-      td.innerHTML = '<span class="mvc-i"><svg class="ic"><use href="#i-receipt"/></svg></span>' +
+      var gd = false; try { gd = S.mv.cat === 'gd'; } catch (e) {}
+      td.innerHTML = (gd ? '<span class="mvc-i gd">B2B</span>' : '<span class="mvc-i"><svg class="ic"><use href="#i-receipt"/></svg></span>') +
         '<span class="mvc-m"><b>' + esc2(nb ? nb.textContent.trim() : (m && m.toName) || 'حوالة') + '</b><span class="mvc-a num">' + esc2(ab ? ab.textContent.trim() : '') + ' <small>ر.س</small></span><span class="mvc-x">' + esc2([br, dm].filter(Boolean).join(' · ')) + '</span></span>' +
         '<span class="mvc-b">' + (has ? '<button type="button" class="btn ghost sm" data-mvs>إرسال</button><button type="button" class="btn ghost sm" data-mvp>طباعة</button>' : '') + '<button type="button" class="btn ghost sm mvc-t" data-mvt aria-label="التفاصيل">⌄</button></span>';
       tr.appendChild(td); tr.classList.add('mvc'); if (openIds[id]) tr.classList.add('open');
@@ -4079,7 +4080,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var st = document.createElement('style');
   st.textContent = '@media(max-width:720px){#mList .tbl tr.mvc{display:flex;flex-direction:column;padding:9px 12px}#mList .tbl tr.mvc>td:not(.mvc-h){display:none}#mList .tbl tr.mvc.open>td:not(.mvc-h){display:flex}' +
     '#mList .tbl tr.mvc>td.mvc-h{order:-1;display:flex;align-items:center;gap:10px;padding:0;justify-content:flex-start;text-align:start}#mList .tbl tr.mvc.open>td.mvc-h{padding-bottom:8px;margin-bottom:6px;border-bottom:1px dashed var(--line)}' +
-    '.mvc-i{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}.mvc-i .ic{width:20px;height:20px}html[data-theme=dark] .mvc-i{background:rgba(71,198,255,.1);color:var(--glow)}' +
+    '.mvc-i{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}.mvc-i .ic{width:20px;height:20px}.mvc-i.gd{background:#0f3d2e!important;color:#5fe0b0!important;font:800 11px inherit;font-family:inherit;border:1px solid #1f7a5a}#mCat{flex-wrap:nowrap;overflow-x:auto;max-width:100%}#mCat button{white-space:nowrap}html[data-theme=dark] .mvc-i{background:rgba(71,198,255,.1);color:var(--glow)}' +
     '.mvc-m{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:start}.mvc-m b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mvc-a{font-weight:700;font-size:14px}.mvc-a small{font-weight:400;font-size:10.5px;color:var(--ink-3)}.mvc-x{font-size:10.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.mvc-b{flex:none;display:flex;gap:4px}.mvc-b .btn{padding:6px 8px;min-height:0;font-size:12px}.mvc-b .mvc-t{padding:6px 10px}}' +
     '#mvPrint{display:none}@media print{html.mv-printing body>*{display:none!important}html.mv-printing #mvPrint{display:block!important}html.mv-printing #mvPrint img{max-width:100%;max-height:100vh;display:block;margin:0 auto}}';
@@ -4159,19 +4160,21 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   setInterval(function () { try { document.documentElement.classList.toggle('np-grp', !!(S.user && S.user.grp)); } catch (e) {} }, 1200);
 })();
 
-/* ===== محاسب أكثر من فرع: اختيار «الإجمالي» أو فرع بعينه في بطاقة الرصيد ===== */
+/* ===== محاسب أكثر من فرع: زر واحد في بطاقة الرصيد يختار منه «الإجمالي» أو فرعاً بعينه ===== */
 (function () {
   if (window.__heroPick) return; window.__heroPick = 1;
   var st = document.createElement('style');
-  st.textContent = '.hero-pick{display:flex;gap:6px;overflow-x:auto;margin:12px 0 0;padding-bottom:2px;scrollbar-width:none}.hero-pick::-webkit-scrollbar{display:none}' +
-    '.hero-pick button{flex:none;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:inherit;border-radius:99px;padding:6px 13px;font:600 12.5px inherit;font-family:inherit;cursor:pointer;white-space:nowrap}' +
-    '.hero-pick button.on{background:#fff;color:#0B1F3A;border-color:#fff}';
+  st.textContent = '.hero-pick{display:flex;justify-content:center;margin:12px 0 0}' +
+    '.hero-pick label{display:inline-flex;align-items:center;gap:7px;max-width:100%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);border-radius:99px;padding:0 12px 0 6px;cursor:pointer}' +
+    '.hero-pick .ic{width:16px;height:16px;flex:none;opacity:.9}' +
+    '.hero-pick select{appearance:auto;-webkit-appearance:menulist;border:0;background:transparent;color:inherit;font:600 13px inherit;font-family:inherit;padding:7px 2px;max-width:240px;min-width:0;cursor:pointer;outline:0}' +
+    '.hero-pick select option{color:#0B1F3A;background:#fff}';
   document.head.appendChild(st);
-  document.addEventListener('click', function (ev) {
-    var b = ev.target && ev.target.closest ? ev.target.closest('.hero-pick [data-hb]') : null; if (!b) return;
+  document.addEventListener('change', function (ev) {
+    var b = ev.target && ev.target.matches && ev.target.matches('.hero-pick select[data-hbs]') ? ev.target : null; if (!b) return;
     try {
-      S.heroBr = b.getAttribute('data-hb') || '';
-      var sec = b.closest('section.hero'); if (sec && typeof heroHtml === 'function') { var x = sec.querySelector('.hero-pick'), left = x ? x.scrollLeft : 0; sec.outerHTML = heroHtml(); var y = document.querySelector('section.hero .hero-pick'); if (y) y.scrollLeft = left; }
+      S.heroBr = b.value || '';
+      var sec = b.closest('section.hero'); if (sec && typeof heroHtml === 'function') sec.outerHTML = heroHtml();
     } catch (e) {}
   });
 })();
