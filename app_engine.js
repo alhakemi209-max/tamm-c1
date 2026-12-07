@@ -2682,3 +2682,37 @@ SCHEMA.users.cols.push(['grp', 'المجموعة المسموحة']);
   const y0 = G.aiSys_;
   if (typeof y0 === 'function') G.aiSys_ = function (u) { let s = y0.apply(this, arguments); const g = grp_(u); if (g) s = s.replace('\nالقواعد:', '\nالقواعد:\n- هذا المستخدم مخصص لمجموعة «' + g + '» فقط: لا يرى ولا يرفع إلا لمورديها، ولا تقارير له. النظام لا يعطيك غيرها.'); return s; };
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* ===== تحديث أرصدة عدة فروع دفعة واحدة (من صورة كشف الأرصدة) ===== */
+function setBalances(e, list) {
+  const u = auth_(e, ['officer', 'admin', 'accmgr']);
+  if (!Array.isArray(list) || !list.length) throw new Error('لا توجد أرصدة للتحديث.');
+  if (list.length > 300) throw new Error('عدد الفروع أكبر من المسموح.');
+  const seen = {};
+  const items = list.map(function (x) {
+    const name = String(x && x.branch || '');
+    const raw = String(x && x.amount != null ? x.amount : '').replace(/[,\s]/g, '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+    const v = Number(raw);
+    if (!name || seen[name]) throw new Error('قائمة الأرصدة غير صحيحة.');
+    seen[name] = 1;
+    if (raw === '' || !isFinite(v) || Math.abs(v) > 1e11) throw new Error('رصيد غير صحيح: ' + name);
+    if (scoped_(u) && !inBr_(u, name)) throw new Error('غير مصرح.');
+    return { name: name, v: r2_(v) };
+  });
+  return withLock_(function () {
+    const rows = rows_('branches'), at = now_();
+    const rs = items.map(function (it) {
+      const a = rows.find(function (s) { return s.name === it.name; });
+      if (!a) throw new Error('الفرع غير موجود: ' + it.name);
+      return a;
+    });
+    items.forEach(function (it, i) {
+      const a = rs[i], c = a.balanceAt ? Number(a.balance) || 0 : null;
+      a.balance = it.v; a.balanceAt = at; a.balanceBy = u.username;
+      write_('branches', a, a._r);
+      log_(u, '', 'تحديث رصيد الفرع', it.name + ': ' + (c === null ? '' : fmtAmt_(c) + ' ← ') + fmtAmt_(a.balance) + ' (من صورة)', it.name);
+    });
+    return balances_(u, usersMap_());
+  });
+}
+API_FNS.setBalances = 1;

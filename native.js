@@ -4178,3 +4178,392 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     } catch (e) {}
   });
 })();
+
+/* ===== جدول المستخدمين: من له أكثر من فرع يظهر أول فرع وزر بعدد الباقي يفتح القائمة كاملة ===== */
+(function () {
+  if (window.__ubrPop) return; window.__ubrPop = 1;
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var st = document.createElement('style');
+  st.textContent = '.ubr-more{border:1px solid var(--line);background:transparent;color:var(--accent);border-radius:99px;padding:2px 9px;font:700 11.5px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;margin-inline-start:4px}html[data-theme=dark] .ubr-more{color:var(--glow)}' +
+    '#ubrPop{position:fixed;z-index:350;width:min(320px,calc(100vw - 24px));max-height:60vh;overflow:auto;background:var(--card,#fff);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.28)}' +
+    '#ubrPop b{display:block;font-size:13px;margin-bottom:8px}#ubrPop span{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 10px;font-size:12px;margin:3px}';
+  document.head.appendChild(st);
+  function close() { var p = document.getElementById('ubrPop'); p && p.remove(); }
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-ubr]') : null;
+    if (!b) { if (!(ev.target && ev.target.closest && ev.target.closest('#ubrPop'))) close(); return; }
+    ev.preventDefault(); ev.stopPropagation();
+    var open = document.getElementById('ubrPop'); if (open && open.dataset.u === b.getAttribute('data-ubr')) return close();
+    close();
+    var u = null; try { u = (S.users || []).find(function (x) { return x.username === b.getAttribute('data-ubr'); }); } catch (e) {}
+    if (!u) return;
+    var list = String(u.branch || '').split(/\s*[،|]\s*/).filter(Boolean);
+    var p = document.createElement('div'); p.id = 'ubrPop'; p.dataset.u = u.username;
+    p.innerHTML = '<b>فروع ' + h(u.fullName || u.username) + ' (' + list.length + ')</b>' + list.map(function (x) { return '<span>' + h(x) + '</span>'; }).join('');
+    document.body.appendChild(p);
+    var r = b.getBoundingClientRect(), w = p.offsetWidth, ht = p.offsetHeight;
+    var left = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), window.innerWidth - w - 12), top = r.bottom + 8;
+    if (top + ht > window.innerHeight - 12) top = Math.max(12, r.top - ht - 8);
+    p.style.left = left + 'px'; p.style.top = top + 'px';
+  }, true);
+  window.addEventListener('scroll', function (e) { if (e.target && e.target.id === 'ubrPop') return; close(); }, true);
+  window.addEventListener('resize', close);
+})();
+
+/* ===== تحديث أرصدة الفروع من صورة كشف الأرصدة ===== */
+(function () {
+  'use strict';
+  var ROLES = ['officer', 'admin', 'accmgr'], MAXF = 4, st = null;
+  var CAM = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></svg>';
+  var PIC = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>';
+  function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function m2(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function lat(s) { return String(s == null ? '' : s).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/[۰-۹]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); }); }
+  function dg(s) { return lat(s).replace(/\D/g, ''); }
+  function can() { try { return !!(S && S.user && ROLES.indexOf(S.user.role) >= 0 && ((S.settings || {}).branches || []).length); } catch (e) { return false; } }
+  function body() { return document.getElementById('biBody'); }
+
+  /* ---------- قراءة النص: أرقام الحسابات والأرصدة ---------- */
+  function parse(text) {
+    var s = lat(text).replace(/٫/g, '.').replace(/[٬،]/g, ',').replace(/[−–—]/g, '-'), toks = [];
+    s.split(/[^0-9.,\-]+/).forEach(function (w) {
+      if (!w) return;
+      var neg = /^-\d/.test(w); w = w.replace(/^[-.,]+|[-.,]+$/g, '');
+      if (!w) return;
+      if (/^\d{12,26}$/.test(w)) { toks.push({ k: 'A', v: w }); return; }
+      if (/^\d{1,3}([.,]\d{3})*[.,]\d{2}$/.test(w) || /^\d+[.,]\d{2}$/.test(w)) toks.push({ k: 'M', v: (neg ? -1 : 1) * Number(w.replace(/[.,]/g, '')) / 100 });
+    });
+    var runs = [];
+    toks.forEach(function (t) { var l = runs[runs.length - 1]; if (l && l.k === t.k) l.v.push(t.v); else runs.push({ k: t.k, v: [t.v] }); });
+    var out = { rows: [], unsure: false };
+    if (!runs.some(function (r) { return r.k === 'A'; })) return out;
+    var first = runs[0].k, last = runs[runs.length - 1].k, after;
+    if (first === 'A') after = true;
+    else if (last === 'A') after = false;
+    else {
+      var aRuns = runs.filter(function (r) { return r.k === 'A'; });
+      if (aRuns.length === 1) {
+        var n1 = aRuns[0].v.length, fa = runs[0].v.length, la = runs[runs.length - 1].v.length;
+        var okB = fa >= n1 && fa % n1 === 0, okA = la >= n1 && la % n1 === 0;
+        after = okA || !okB; if (okA === okB) out.unsure = true;
+      } else {
+        var mid = runs.slice(1, -1).filter(function (r) { return r.k === 'M'; }).map(function (r) { return r.v.length; }), typ0 = mode(mid);
+        var fB = runs[0].v.length === typ0, lA = runs[runs.length - 1].v.length === typ0;
+        after = lA || !fB; if (fB === lA) out.unsure = true;
+      }
+    }
+    var single = [];
+    runs.forEach(function (r, i) { if (r.k === 'A' && r.v.length === 1) { var m = runs[after ? i + 1 : i - 1]; if (m && m.k === 'M') single.push(m.v.length); } });
+    var typ = mode(single);
+    /* عمود كامل انفصل عن صفوفه: إن كان المنفصل هو الرصيد (والملتصق ثابت القيمة) يؤخذ المنفصل بترتيبه */
+    var edgeOk = null;
+    var nA = toks.filter(function (t) { return t.k === 'A'; }).length, allSingle = runs.every(function (r) { return r.k !== 'A' || r.v.length === 1; });
+    if (allSingle && nA > 1 && typ != null) {
+      var edge = runs[after ? runs.length - 1 : 0];
+      if (edge.k === 'M' && edge.v.length - typ >= nA) {
+        var blk = after ? edge.v.slice(typ) : edge.v.slice(0, edge.v.length - typ), near = [];
+        blk = after ? blk.slice(0, nA) : blk.slice(-nA);
+        runs.forEach(function (r, i) { if (r.k === 'A') { var m = runs[after ? i + 1 : i - 1]; if (m && m.k === 'M') near.push(after ? m.v[0] : m.v[m.v.length - 1]); } });
+        var vary = function (a) { return a.some(function (x) { return x !== a[0]; }); };
+        if (!vary(blk)) edgeOk = edge;
+        if (vary(blk)) {
+          out.unsure = true;
+          if (!vary(near)) { var j0 = 0; runs.forEach(function (r) { if (r.k === 'A') out.rows.push({ acct: r.v[0], amount: blk[j0++], unsure: false }); }); return out; }
+        }
+      }
+    }
+    runs.forEach(function (r, i) {
+      if (r.k !== 'A') return;
+      var m = runs[after ? i + 1 : i - 1], n = r.v.length;
+      if (!m || m.k !== 'M') { out.unsure = true; out.lost = (out.lost || 0) + n; return; }
+      if (n === 1) { out.rows.push({ acct: r.v[0], amount: after ? m.v[0] : m.v[m.v.length - 1], unsure: m.v.length !== typ && m !== edgeOk }); return; }
+      if (m.v.length < n || m.v.length % n !== 0) { out.unsure = true; out.lost = (out.lost || 0) + n; return; }
+      var vals = after ? m.v.slice(0, n) : m.v.slice(-n);
+      r.v.forEach(function (a, j) { out.rows.push({ acct: a, amount: vals[j], unsure: false }); });
+    });
+    return out;
+  }
+  function mode(a) { var c = {}, b = null; a.forEach(function (x) { c[x] = (c[x] || 0) + 1; if (b === null || c[x] > c[b]) b = x; }); return b === null ? null : Number(b); }
+
+  /* ---------- مطابقة الحسابات مع الفروع ---------- */
+  function nz(x) { return dg(x).replace(/^0+/, ''); }
+  function eq(a, b) {
+    var t = nz(a), r = nz(b); if (!t || !r) return false;
+    if (t === r || Math.min(t.length, r.length) >= 10 && (t.slice(-r.length) === r || r.slice(-t.length) === t)) return true;
+    var k = function (x) { return x.length >= 13 && x.length <= 21 ? x.slice(0, 3) + x.slice(-7) : ''; };
+    return !!k(t) && k(t) === k(r);
+  }
+  function accts(b) {
+    var l = [];
+    if (dg(b.accountNo)) l.push(dg(b.accountNo));
+    if (/^SA/i.test(String(b.iban || ''))) l.push(dg(String(b.iban).slice(6)));
+    String(b.extra || '').split(/[\s,،;|]+/).forEach(function (x) { if (x) l.push(dg(/^SA/i.test(x) ? x.slice(6) : x)); });
+    return l.filter(String);
+  }
+  function regCount(b) { var u = [], l = accts(b); if (dg(b.accountNo) && /^SA/i.test(String(b.iban || ''))) l.splice(1, 1); l.forEach(function (a) { if (!u.some(function (x) { return eq(x, a); })) u.push(a); }); return u.length; }
+  function build(rows) {
+    var brs = ((S.settings || {}).branches || []).filter(function (b) { return b.active !== false; }), bal = S.bal || {};
+    var uniq = [];
+    rows.forEach(function (r) { var i = -1; uniq.forEach(function (x, j) { if (nz(x.acct) === nz(r.acct)) i = j; }); if (i >= 0) uniq[i] = r; else uniq.push(r); });
+    var by = {}, unknown = [];
+    uniq.forEach(function (r) {
+      var b = brs.filter(function (x) { return accts(x).some(function (a) { return nz(a) === nz(r.acct); }); })[0] ||
+        brs.filter(function (x) { return eq(x.accountNo, r.acct); })[0] ||
+        brs.filter(function (x) { return accts(x).some(function (a) { return eq(a, r.acct); }); })[0];
+      if (!b) { unknown.push(r); return; }
+      (by[b.name] = by[b.name] || []).push(r);
+    });
+    var list = [], missing = [];
+    brs.forEach(function (b) {
+      var l = by[b.name]; if (!l) { if (accts(b).length) missing.push(b.name); return; }
+      var sum = l.reduce(function (p, x) { return p + x.amount; }, 0), reg = regCount(b), o = bal[b.name];
+      list.push({ name: b.name, b: b, accts: l, amount: Math.round(sum * 100) / 100, old: o ? Number(o.amount) || 0 : null, reg: reg, part: l.length < reg, unsure: l.some(function (x) { return x.unsure; }) });
+    });
+    return { list: list, unknown: unknown, missing: missing, nAcc: uniq.length };
+  }
+
+  /* ---------- تجهيز الصورة: كل صف من الجدول في سطر واحد متقارب ---------- */
+  function bands(sum, minLen, join, thr) {
+    var out = [], i = 0, n = sum.length;
+    while (i < n) {
+      if (sum[i] > thr) { var j = i; while (j < n && sum[j] > thr) j++; if (out.length && i - out[out.length - 1][1] <= join) out[out.length - 1][1] = j; else out.push([i, j]); i = j; } else i++;
+    }
+    return out.filter(function (b) { return b[1] - b[0] >= minLen; });
+  }
+  function skew(g, ink, W, H) {
+    var pts = [], step = Math.max(1, Math.round(W * H / 1500000)), x, y, best = 0, bs = -1;
+    for (y = 0; y < H; y++) for (x = 1 + (y % step); x < W; x += step) if (ink[y * W + x]) pts.push(x, y);
+    if (pts.length < 400) return 0;
+    for (var a = -6; a <= 6.001; a += 0.25) {
+      var t = Math.tan(a * Math.PI / 180), hs = new Float32Array(H + 2 * W), sc = 0, i;
+      for (i = 0; i < pts.length; i += 2) hs[Math.round(pts[i + 1] + pts[i] * t) + W]++;
+      for (i = 0; i < hs.length; i++) sc += hs[i] * hs[i];
+      if (sc > bs) { bs = sc; best = a; }
+    }
+    return best;
+  }
+  function inkOf(cv) {
+    var W = cv.width, H = cv.height, d = cv.getContext('2d').getImageData(0, 0, W, H).data, g = new Uint8Array(W * H), i, x, y;
+    for (i = 0; i < W * H; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+    var hist = new Uint32Array(256); for (i = 0; i < W * H; i += 7) hist[g[i]]++;
+    var tot = 0, c = 0, p5 = 0, p95 = 255; for (i = 0; i < 256; i++) tot += hist[i];
+    for (i = 0; i < 256; i++) { c += hist[i]; if (c >= tot * 0.05) { p5 = i; break; } }
+    for (c = 0, i = 0; i < 256; i++) { c += hist[i]; if (c >= tot * 0.95) { p95 = i; break; } }
+    var T = Math.max(18, Math.round((p95 - p5) * 0.16)), ink = new Uint8Array(W * H), rs = new Uint32Array(H);
+    for (y = 0; y < H; y++) for (x = 1; x < W - 1; x++) { i = y * W + x; if (Math.abs(g[i + 1] - g[i - 1]) > T) { ink[i] = 1; rs[y]++; } }
+    return { g: g, ink: ink, rs: rs };
+  }
+  function straighten(cv) {
+    try {
+      var q = inkOf(cv), a = skew(q.g, q.ink, cv.width, cv.height);
+      if (Math.abs(a) < 0.3) return { cv: cv, q: q };
+      var o = document.createElement('canvas'); o.width = cv.width; o.height = cv.height;
+      var cx = o.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, o.width, o.height);
+      cx.translate(o.width / 2, o.height / 2); cx.rotate(a * Math.PI / 180); cx.drawImage(cv, -cv.width / 2, -cv.height / 2);
+      return { cv: o, q: inkOf(o) };
+    } catch (e) { try { console.log('bi-straighten', e && e.message); } catch (x) {} return { cv: cv, q: null }; }
+  }
+  function pack(cv0) {
+    try {
+      var S0 = straighten(cv0), cv = S0.cv, Q = S0.q || inkOf(cv);
+      var W = cv.width, H = cv.height, ink = Q.ink, rs = Q.rs;
+      var c0 = new Uint32Array(W), x, y;
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (ink[y * W + x]) c0[x]++;
+      for (x = 0; x < W; x++) {
+        if (c0[x] < H * 0.12) continue;
+        var run = 0, gapN = 0, top = 0;
+        for (y = 0; y < H; y++) { if (ink[y * W + x]) { run += gapN + 1; gapN = 0; if (run > top) top = run; } else if (run && ++gapN > 3) { run = 0; gapN = 0; } }
+        if (top > H * 0.12) for (y = 0; y < H; y++) if (ink[y * W + x]) { ink[y * W + x] = 0; rs[y]--; }
+      }
+      var rb = bands(rs, 6, 2, Math.max(1, Math.round(W * 0.002)));
+      if (rb.length < 2 || rb.length > 120) return null;
+      if (rb.some(function (b) { return b[1] - b[0] > H * 0.2; })) return null;
+      var hs = rb.map(function (b) { return b[1] - b[0]; }).sort(function (a, b) { return a - b; }), med = hs[hs.length >> 1];
+      var strips = [], maxW = 0, totH = 0;
+      rb.forEach(function (b) {
+        var hh = b[1] - b[0], pad = Math.max(3, Math.round(hh / 3)), Y0 = Math.max(0, b[0] - pad), Y1 = Math.min(H, b[1] + pad), cs = new Uint32Array(W);
+        for (var yy = b[0]; yy < b[1]; yy++) for (var xx = 0; xx < W; xx++) if (ink[yy * W + xx]) cs[xx]++;
+        var cb = bands(cs, 1, Math.max(2, Math.round(Math.max(hh, med) * 0.9)), 0); if (!cb.length) return;
+        var gap = Math.max(4, Math.round(Math.max(hh, med) * 0.7)), w = 0;
+        cb = cb.filter(function (s) { return s[1] - s[0] >= Math.max(3, med * 0.3); }); if (!cb.length) return;
+        cb.forEach(function (s) { s[0] = Math.max(0, s[0] - 2); s[1] = Math.min(W, s[1] + 2); w += s[1] - s[0] + gap; });
+        strips.push({ Y0: Y0, Y1: Y1, cb: cb, gap: gap }); maxW = Math.max(maxW, w); totH += Y1 - Y0;
+      });
+      if (strips.length < 2) return null;
+      if (strips.filter(function (s) { return s.cb.length < 2; }).length > strips.length * 0.35) return null;
+      var k = Math.max(1, Math.min(3, 26 / Math.max(6, med))), mg = 14, o = document.createElement('canvas');
+      if ((maxW + 40) * k > 4000) k = Math.max(1, 4000 / (maxW + 40));
+      o.width = Math.round((maxW + 40) * k); o.height = Math.round((totH + mg * (strips.length + 1)) * k);
+      if (o.height > 8000) return null;
+      var cx = o.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, o.width, o.height); cx.imageSmoothingEnabled = true; try { cx.imageSmoothingQuality = 'high'; } catch (e) {}
+      var oy = mg;
+      strips.forEach(function (s) {
+        var ox = 20, sh = s.Y1 - s.Y0;
+        s.cb.forEach(function (q) {
+          var w = q[1] - q[0], dx = Math.round(ox * k), dy = Math.round(oy * k), dw = Math.round(w * k), dh = Math.round(sh * k);
+          cx.drawImage(cv, q[0], s.Y0, w, sh, dx, dy, dw, dh); ox += w + s.gap;
+          try {
+            var im = cx.getImageData(dx, dy, dw, dh), p = im.data, hg = new Uint32Array(256), n = p.length / 4, j, l, c = 0, bg = 255;
+            for (j = 0; j < n; j++) hg[(p[j * 4] * 77 + p[j * 4 + 1] * 150 + p[j * 4 + 2] * 29) >> 8]++;
+            for (l = 255; l >= 0; l--) { c += hg[l]; if (c >= n * 0.35) { bg = l; break; } }
+            if (bg < 110) { for (j = 0; j < p.length; j += 4) { p[j] = 255 - p[j]; p[j + 1] = 255 - p[j + 1]; p[j + 2] = 255 - p[j + 2]; } bg = 255 - bg; }
+            var lo = bg * 0.45, f = 255 / Math.max(1, bg * 0.92 - lo);
+            for (j = 0; j < p.length; j += 4) { l = (p[j] * 77 + p[j + 1] * 150 + p[j + 2] * 29) >> 8; l = Math.max(0, Math.min(255, Math.round((l - lo) * f))); p[j] = p[j + 1] = p[j + 2] = l; }
+            cx.putImageData(im, dx, dy);
+          } catch (e) {}
+        });
+        oy += sh + mg;
+      });
+      return o;
+    } catch (e) { return null; }
+  }
+  function toCanvas(file) {
+    var draw = function (img, w, h) {
+      var k = Math.min(1, 2400 / Math.max(w, h)), cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+      var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+      return cv;
+    };
+    if (typeof createImageBitmap === 'function') return createImageBitmap(file).then(function (b) { var cv = draw(b, b.width, b.height); b.close && b.close(); return cv; });
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { var cv = draw(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); res(cv); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('تعذّر فتح الصورة.')); };
+      img.src = url;
+    });
+  }
+  function ocr(cv) {
+    var data = cv.toDataURL('image/png').split(',')[1], mime = 'image/png';
+    if (data.length > 2500000) { data = cv.toDataURL('image/jpeg', 0.88).split(',')[1]; mime = 'image/jpeg'; }
+    return call('ocrBatch', S.token, [{ mime: mime, data: data }], 'en').then(function (t) { return t && t[0] || ''; });
+  }
+  async function readOne(file) {
+    var cv = await toCanvas(file), pk = pack(cv), p = parse(await ocr(pk || cv));
+    if (pk && (!p.rows.length || p.unsure)) { var p2 = parse(await ocr(cv)); if (p2.rows.length > p.rows.length || p2.rows.length === p.rows.length && !p2.unsure) p = p2; }
+    return p;
+  }
+
+  /* ---------- الواجهة ---------- */
+  function place() {
+    try {
+      var o = document.querySelector('#view .oh'), old = document.getElementById('balImgBtn');
+      if (!o || !can()) { old && old.remove(); return; }
+      var t = o.querySelector('.oh-tot'), a = o.querySelector('.oh-a');
+      if (old && (t ? old.parentNode === t : old.parentNode === a)) return;
+      old && old.remove();
+      var b = document.createElement('button'); b.type = 'button'; b.id = 'balImgBtn'; b.title = 'تحديث أرصدة الفروع من صورة'; b.setAttribute('aria-label', b.title);
+      if (t) { b.className = 'bi-cam'; b.innerHTML = CAM; t.appendChild(b); }
+      else if (a) { b.className = 'oh-b bi-wide'; b.innerHTML = CAM + '<span>تحديث الأرصدة من صورة</span>'; a.appendChild(b); }
+    } catch (e) {}
+  }
+  function openPick() {
+    if (!can()) return;
+    st = { step: 'pick' };
+    openModal('<div class="sh-head"><h3>تحديث الأرصدة من صورة</h3><button class="x" data-close type="button" aria-label="إغلاق">×</button></div><div class="sh-body bi" id="biBody"></div>', true);
+    drawPick('');
+  }
+  function drawPick(err) {
+    var el = body(); if (!el) return;
+    var touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    el.innerHTML = '<p class="bi-lead">صوّر شاشة أرصدة الحسابات في الراجحي أو اختر لقطة لها. تُعرض عليك الأرصدة للمراجعة قبل التحديث.</p>' +
+      '<div class="bi-pick">' + (touch ? '<button class="bi-opt" id="biCam" type="button">' + CAM + '<b>تصوير</b></button>' : '') + '<button class="bi-opt" id="biFile" type="button">' + PIC + '<b>اختيار صورة</b></button></div>' +
+      (touch ? '' : '<div class="hint" style="margin:0">أو الصق لقطة الشاشة هنا مباشرة (Ctrl+V).</div>') +
+      '<div id="biE" class="err"' + (err ? '' : ' hidden') + '>' + h(err) + '</div>' +
+      '<input type="file" id="biInCam" accept="image/*" capture="environment" hidden><input type="file" id="biIn" accept="image/*" multiple hidden>';
+    var pick = function (inp) { inp.onchange = function () { var f = [].slice.call(inp.files || []); inp.value = ''; if (f.length) read(f); }; };
+    pick(el.querySelector('#biIn')); pick(el.querySelector('#biInCam'));
+    el.querySelector('#biFile').onclick = function () { el.querySelector('#biIn').click(); };
+    if (el.querySelector('#biCam')) el.querySelector('#biCam').onclick = function () { el.querySelector('#biInCam').click(); };
+  }
+  async function read(files) {
+    if (!st || st.step !== 'pick' || !body()) return;
+    files = files.filter(function (f) { return /^image\//.test(f.type || ''); }).slice(0, MAXF);
+    if (!files.length) { drawPick('اختر ملف صورة.'); return; }
+    var me = st = { step: 'busy' };
+    body().innerHTML = '<div class="bi-busy"><span class="spin"></span><span>جارٍ قراءة الصورة…</span></div>';
+    try {
+      var rows = [], unsure = false, lost = 0;
+      for (var i = 0; i < files.length; i++) { var r = await readOne(files[i]); rows = rows.concat(r.rows); unsure = unsure || r.unsure; lost += r.lost || 0; }
+      if (st !== me || !body()) return;
+      var res = build(rows);
+      if (!rows.length) { st = { step: 'pick' }; drawPick(lost ? 'الصورة غير واضحة كفاية لربط كل حساب برصيده. صوّر الشاشة باستقامة ومن قرب، أو استعمل لقطة شاشة.' : 'لم تُقرأ أرقام حسابات وأرصدة من الصورة. تأكد أنها واضحة وتُظهر عمودي الحساب والرصيد.'); return; }
+      if (!res.list.length) { st = { step: 'pick' }; drawPick('قُرئ ' + res.nAcc + ' حساباً لكن لا أحد منها مسجَّل في بطاقات الفروع. أضف رقم حساب الراجحي لكل فرع من بطاقته ثم أعد المحاولة.'); return; }
+      st = { step: 'review', res: res, unsure: unsure, lost: lost }; drawReview();
+    } catch (e) { if (st !== me || !body()) return; st = { step: 'pick' }; drawPick(String(e && e.message || e)); }
+  }
+  function tile(b) { try { return brTile(b, !0); } catch (e) { return ''; } }
+  function drawReview() {
+    var el = body(); if (!el || !st || st.step !== 'review') return;
+    var R = st.res, n = R.list.length;
+    var row = function (r, i) {
+      var same = r.old != null && Math.abs(r.amount - r.old) < 0.005, sub = r.accts.length === 1 ? '<span class="mono">' + h(r.accts[0].acct) + '</span>' : (r.accts.length === 2 ? 'حسابان' : r.accts.length + ' حسابات');
+      var note = r.part ? '<span class="bi-w">قُرئ ' + r.accts.length + ' من ' + r.reg + ' حسابات</span>' : r.unsure ? '<span class="bi-w">تحقق من الرقم</span>' : '';
+      return '<div class="bi-r"><div class="bi-ic">' + tile(r.b) + '</div><div class="bi-n"><b>' + h(r.name) + '</b><span>' + sub + '</span>' + note + '</div>' +
+        '<div class="bi-v"><button type="button" class="bi-amt num' + (r.amount < 0 ? ' neg' : '') + (r.unsure || r.part ? ' chk' : '') + '" data-i="' + i + '" title="اضغط للتصحيح"><bdi dir="ltr">' + m2(r.amount) + '</bdi></button>' +
+        '<span class="num ' + (r.old == null ? '' : same ? '' : r.amount > r.old ? 'up' : 'dn') + '">' + (r.old == null ? 'لم يُسجَّل من قبل' : same ? 'بلا تغيير' : 'كان <bdi dir="ltr">' + m2(r.old) + '</bdi>') + '</span></div></div>';
+    };
+    var unk = R.unknown.map(function (u) {
+      return '<div class="bi-r unk"><div class="bi-ic"><span class="bi-q">؟</span></div><div class="bi-n"><b>حساب غير مسجّل لأي فرع</b><span class="mono">' + h(u.acct) + '</span></div><div class="bi-v"><span class="bi-amt off num"><bdi dir="ltr">' + m2(u.amount) + '</bdi></span><span>لن يُحدَّث</span></div></div>';
+    }).join('');
+    el.innerHTML = '<div class="bi-tags"><span class="bi-t ok">قُرئ ' + R.nAcc + ' ' + (R.nAcc > 10 ? 'حساباً' : R.nAcc > 2 ? 'حسابات' : 'حساب') + '</span><span class="bi-t">' + n + ' ' + (n > 10 ? 'فرعاً' : n > 2 ? 'فروع' : 'فرع') + '</span>' + (R.unknown.length ? '<span class="bi-t warn">' + (R.unknown.length === 1 ? 'حساب غير مسجّل' : R.unknown.length + ' حسابات غير مسجّلة') + '</span>' : '') + '</div>' +
+      (st.lost ? '<div class="bi-al">لم تُقرأ كل الحسابات في الصورة بوضوح. طابق كل رصيد مع الصورة قبل الاعتماد، أو أعد التصوير.</div>' : st.unsure ? '<div class="bi-al">ترتيب الأرقام في الصورة غير واضح. طابق كل رصيد مع الصورة قبل الاعتماد.</div>' : '') +
+      '<div class="bi-list">' + R.list.map(row).join('') + unk + '</div>' +
+      (R.missing.length ? '<div class="hint" style="margin:0">ليست في الصورة ولن تتغير: ' + h(R.missing.join('، ')) + '</div>' : '') +
+      '<div class="hint" style="margin:0">راجع الأرقام قبل الاعتماد. اضغط أي رقم لتصحيحه.</div><div id="biE" class="err" hidden></div>' +
+      '<div class="acts"><button class="btn primary" id="biGo" type="button">اعتماد تحديث ' + (n === 1 ? 'فرع واحد' : n === 2 ? 'فرعين' : n + (n > 10 ? ' فرعاً' : ' فروع')) + '</button><button class="btn ghost" id="biBack" type="button">صورة أخرى</button></div>';
+    [].forEach.call(el.querySelectorAll('button.bi-amt'), function (b) { b.onclick = function () { edit(b); }; });
+    el.querySelector('#biBack').onclick = function () { st = { step: 'pick' }; drawPick(''); };
+    el.querySelector('#biGo').onclick = save;
+  }
+  function edit(btn) {
+    var r = st.res.list[Number(btn.dataset.i)], inp = document.createElement('input');
+    inp.className = 'field num bi-in'; inp.setAttribute('inputmode', 'decimal'); inp.setAttribute('autocomplete', 'off'); inp.dir = 'ltr'; inp.value = m2(r.amount);
+    btn.parentNode.replaceChild(inp, btn); inp.focus(); inp.select();
+    var done = function () {
+      var raw = lat(inp.value).replace(/[,\s]/g, ''), v = Number(raw);
+      if (raw !== '' && isFinite(v) && Math.abs(v) <= 1e11) { r.amount = Math.round(v * 100) / 100; r.unsure = false; r.part = false; }
+      drawReview();
+    };
+    inp.onblur = done; inp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
+  }
+  async function save() {
+    var go = body().querySelector('#biGo'), er = body().querySelector('#biE'), R = st.res; er.hidden = true;
+    try { busy(go, !0); } catch (e) {}
+    try {
+      S.bal = await call('setBalances', S.token, R.list.map(function (r) { return { branch: r.name, amount: r.amount }; }));
+      var n = R.list.length; st = null; closeModal();
+      toast('تم تحديث ' + (n === 1 ? 'رصيد فرع واحد' : n === 2 ? 'رصيد فرعين' : 'أرصدة ' + n + (n > 10 ? ' فرعاً' : ' فروع')));
+      try { if (S.view === 'home' || !S.view) render(); } catch (e) {}
+    } catch (e) { er.textContent = String(e && e.message || e); er.hidden = false; try { busy(go, !1); } catch (x) {} }
+  }
+
+  document.addEventListener('click', function (ev) { var b = ev.target && ev.target.closest ? ev.target.closest('#balImgBtn') : null; if (b) { ev.preventDefault(); ev.stopPropagation(); openPick(); } }, true);
+  window.addEventListener('paste', function (ev) {
+    if (!st || st.step !== 'pick' || !body()) return;
+    var it = (ev.clipboardData && ev.clipboardData.items) || [], f = [];
+    for (var i = 0; i < it.length; i++) if (it[i].kind === 'file' && /^image\//.test(it[i].type)) { var x = it[i].getAsFile(); x && f.push(x); }
+    if (f.length) { ev.preventDefault(); ev.stopImmediatePropagation(); read(f); }
+  }, true);
+  var css = document.createElement('style');
+  css.textContent =
+    '.bi-cam{flex:none;margin-inline-start:auto;width:32px;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,.34);background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}' +
+    '.bi-cam:hover{background:rgba(255,255,255,.22)}.oh-tot .oh-tot-s+.bi-cam{margin-inline-start:0}.oh-b.bi-wide{gap:8px}' +
+    '@media(max-width:760px){.oh-tot{padding-inline:12px 6px!important;gap:6px!important}.oh-tot .oh-tot-k{font-size:12.5px;gap:5px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}.oh-tot .oh-tot-k svg{flex:none;width:16px;height:16px}.oh-tot .bi-cam{margin-inline-start:auto;width:30px;height:30px}}' +
+    '.bi{gap:12px!important}.bi-lead{margin:0;font-size:13.5px;color:var(--ink-2);line-height:1.7}' +
+    '.bi-pick{display:flex;gap:10px}.bi-opt{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 10px;border-radius:12px;border:1px solid var(--line-2);background:var(--surface);color:var(--accent);font:inherit;cursor:pointer}' +
+    '.bi-opt svg{width:26px;height:26px}.bi-opt b{font-size:14px;color:var(--ink)}.bi-opt:hover{border-color:var(--accent)}' +
+    '.bi-busy{display:flex;align-items:center;justify-content:center;gap:10px;padding:34px 0;color:var(--ink-2);font-size:14px}' +
+    '.bi-tags{display:flex;flex-wrap:wrap;gap:8px}.bi-t{font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:8px;background:var(--line);color:var(--ink-2)}.bi-t.ok{background:#e7f6ec;color:#15803d}.bi-t.warn{background:#fff4e5;color:#b45309}' +
+    '.bi-al{background:#fff4e5;color:#92400e;border-radius:8px;padding:9px 12px;font-size:13px;line-height:1.6}' +
+    '.bi-list{max-height:52vh;overflow:auto;margin:0 -4px;padding:0 4px}.bi-r{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.bi-r:last-child{border-bottom:0}' +
+    '.bi-ic{flex:none}.bi-q{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:#fff4e5;color:#b45309;font-weight:800}' +
+    '.bi-n{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.bi-n b{font-size:14px}.bi-n span{font-size:11.5px;color:var(--ink-3)}.bi-n .mono{direction:ltr;text-align:right;overflow:hidden;text-overflow:ellipsis}.bi-n .bi-w{color:#b45309;font-weight:700}.bi-r.unk .bi-n b{color:#b45309}' +
+    '.bi-v{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left}.bi-v>span{font-size:11.5px;color:var(--ink-3)}.bi-v>span.up{color:#15803d}.bi-v>span.dn{color:#b42318}' +
+    '.bi-amt{border:0;background:none;padding:0;font:inherit;font-weight:800;font-size:15px;color:var(--ink);cursor:pointer;border-bottom:1px dashed var(--line-2)}.bi-amt.neg{color:#b42318}.bi-amt.chk{color:#b45309}.bi-amt.off{color:var(--ink-3);cursor:default;border-bottom:0}' +
+    '.bi-in{width:132px;padding:5px 8px;font-size:14px;font-weight:700;text-align:left}';
+  document.head.appendChild(css);
+  var q = 0;
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; place(); }, 180); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); place(); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+  window.balImg = { parse: parse, pack: pack, build: build, read: function (f) { return read(f); } };
+})();
