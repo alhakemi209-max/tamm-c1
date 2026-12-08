@@ -3060,13 +3060,15 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         if (direct) ok = ok.concat(mine.filter(function (r) { return r.status === 'none' && !r.result && !r.requestId && !r.incoming && r.fromB && r.amount > 0 && r.parsed; }));
         /* الإيداع الوارد لحساب فرع معروف (مثل إيداع الشبكات) ليس له طلب أصلاً: يُسجَّل مباشرة كبقية الإيصالات دون تعميد */
         ok = ok.concat(mine.filter(function (r) { return r.status === 'in' && !r.result && r.incoming && r.ownB && !r.otherB && r.amount > 0 && r.parsed && ok.indexOf(r) < 0; }));
+        ok = ok.filter(function (r) { return !(window.rcOld && window.rcOld(r)); });
         done = await applyAuto(ok);
       }
       var rev = mine.filter(function (r) { return !r.result && r.status !== 'dup'; }).length;
+      var olds = mine.filter(function (r) { return window.rcOld && window.rcOld(r); }).length;
       try { logSync(); } catch (e) {}
       IB.last = { t: Date.now(), n: files.length, done: done, rev: rev, dup: dups.length };
       try { S.view === 'match' && drawReceipts(); } catch (e) {}
-      toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' تلقائياً' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : ''), !done && !rev);
+      toast('سُحب ' + files.length + ' إيصال من المجلد' + (done ? ' — سُجّل ' + done + ' تلقائياً' : '') + (rev ? ' — ' + rev + ' بانتظار مراجعتك في «مطابقة الإيصالات»' : '') + (dups.length ? ' — ' + dups.length + ' مرفوع مسبقاً في النظام فلم يُسجّل مرة ثانية' : '') + (olds ? ' — ' + olds + ' إيصال قديم (أكثر من 30 يوماً) بانتظار تأكيد مسؤول التحويلات' : ''), !done && !rev);
       try { window.ntfAdd && rev && ntfAdd([{ k: 'إيصالات للمراجعة', x: rev + ' إيصال سُحب من المجلد وينتظر المراجعة', t: Date.now() }]); } catch (e) {}
     } catch (e) {
     } finally {
@@ -4226,6 +4228,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   /* ---------- قراءة النص: أرقام الحسابات والأرصدة ---------- */
   function parse(text) {
     var s = lat(text).replace(/٫/g, '.').replace(/[٬،]/g, ',').replace(/[−–—]/g, '-'), toks = [];
+    s = s.replace(/[0-9OoIl|.,]{4,}/g, function (w) { return (w.match(/\d/g) || []).length >= 3 ? w.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1') : w; });
     s.split(/[^0-9.,\-]+/).forEach(function (w) {
       if (!w) return;
       var neg = /^-\d/.test(w); w = w.replace(/^[-.,]+|[-.,]+$/g, '');
@@ -4275,9 +4278,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     runs.forEach(function (r, i) {
       if (r.k !== 'A') return;
       var m = runs[after ? i + 1 : i - 1], n = r.v.length;
-      if (!m || m.k !== 'M') { out.unsure = true; out.lost = (out.lost || 0) + n; return; }
-      if (n === 1) { out.rows.push({ acct: r.v[0], amount: after ? m.v[0] : m.v[m.v.length - 1], unsure: m.v.length !== typ && m !== edgeOk }); return; }
-      if (m.v.length < n || m.v.length % n !== 0) { out.unsure = true; out.lost = (out.lost || 0) + n; return; }
+      if (!m || m.k !== 'M') { out.unsure = true; out.lost = (out.lost || 0) + n; r.v.forEach(function (a) { out.rows.push({ acct: a, amount: null, unsure: true }); }); return; }
+      if (n === 1) { var bad1 = m.v.length !== typ && m !== edgeOk; out.rows.push({ acct: r.v[0], amount: bad1 ? null : (after ? m.v[0] : m.v[m.v.length - 1]), unsure: bad1 }); return; }
+      if (m.v.length < n || m.v.length % n !== 0) { out.unsure = true; out.lost = (out.lost || 0) + n; r.v.forEach(function (a) { out.rows.push({ acct: a, amount: null, unsure: true }); }); return; }
       var vals = after ? m.v.slice(0, n) : m.v.slice(-n);
       r.v.forEach(function (a, j) { out.rows.push({ acct: a, amount: vals[j], unsure: false }); });
     });
@@ -4316,8 +4319,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var list = [], missing = [];
     brs.forEach(function (b) {
       var l = by[b.name]; if (!l) { if (accts(b).length) missing.push(b.name); return; }
-      var sum = l.reduce(function (p, x) { return p + x.amount; }, 0), reg = regCount(b), o = bal[b.name];
-      list.push({ name: b.name, b: b, accts: l, amount: Math.round(sum * 100) / 100, old: o ? Number(o.amount) || 0 : null, reg: reg, part: l.length < reg, unsure: l.some(function (x) { return x.unsure; }) });
+      var reg = regCount(b), o = bal[b.name], part = l.length < reg, uns = l.some(function (x) { return x.amount == null; }), chk = l.some(function (x) { return x.check; });
+      var sum = part || uns ? null : Math.round(l.reduce(function (p, x) { return p + x.amount; }, 0) * 100) / 100;
+      list.push({ name: b.name, b: b, accts: l, amount: sum, old: o ? Number(o.amount) || 0 : null, reg: reg, part: part, unsure: uns, check: chk && !part && !uns });
     });
     return { list: list, unknown: unknown, missing: missing, nAcc: uniq.length };
   }
@@ -4363,9 +4367,10 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       return { cv: o, q: inkOf(o) };
     } catch (e) { try { console.log('bi-straighten', e && e.message); } catch (x) {} return { cv: cv, q: null }; }
   }
-  function pack(cv0) {
+  function pack(cv0, opt) {
+    opt = opt || {};
     try {
-      var S0 = straighten(cv0), cv = S0.cv, Q = S0.q || inkOf(cv);
+      var S0 = opt.S0 || straighten(cv0), cv = S0.cv, Q0 = S0.q || inkOf(cv), Q = { ink: new Uint8Array(Q0.ink), rs: new Uint32Array(Q0.rs) };
       var W = cv.width, H = cv.height, ink = Q.ink, rs = Q.rs;
       var c0 = new Uint32Array(W), x, y;
       for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (ink[y * W + x]) c0[x]++;
@@ -4391,7 +4396,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       });
       if (strips.length < 2) return null;
       if (strips.filter(function (s) { return s.cb.length < 2; }).length > strips.length * 0.35) return null;
-      var k = Math.max(1, Math.min(3, 26 / Math.max(6, med))), mg = 14, o = document.createElement('canvas');
+      var k = Math.max(1, Math.min(3.6, 26 / Math.max(6, med) * (opt.mul || 1))), mg = 14, o = document.createElement('canvas');
       if ((maxW + 40) * k > 4000) k = Math.max(1, 4000 / (maxW + 40));
       o.width = Math.round((maxW + 40) * k); o.height = Math.round((totH + mg * (strips.length + 1)) * k);
       if (o.height > 8000) return null;
@@ -4399,7 +4404,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var oy = mg;
       strips.forEach(function (s) {
         var ox = 20, sh = s.Y1 - s.Y0;
-        s.cb.forEach(function (q) {
+        (opt.rev ? s.cb.slice().reverse() : s.cb).forEach(function (q) {
           var w = q[1] - q[0], dx = Math.round(ox * k), dy = Math.round(oy * k), dw = Math.round(w * k), dh = Math.round(sh * k);
           cx.drawImage(cv, q[0], s.Y0, w, sh, dx, dy, dw, dh); ox += w + s.gap;
           try {
@@ -4432,15 +4437,28 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       img.src = url;
     });
   }
-  function ocr(cv) {
+  function enc(cv) {
     var data = cv.toDataURL('image/png').split(',')[1], mime = 'image/png';
     if (data.length > 2500000) { data = cv.toDataURL('image/jpeg', 0.88).split(',')[1]; mime = 'image/jpeg'; }
-    return call('ocrBatch', S.token, [{ mime: mime, data: data }], 'en').then(function (t) { return t && t[0] || ''; });
+    return { mime: mime, data: data };
   }
+  function ocr(list) { return call('ocrBatch', S.token, list.map(enc), 'en').then(function (t) { return list.map(function (x, i) { return t && t[i] || ''; }); }); }
+  /* قراءة واحدة للصورة ثم ربطان مستقلان للحساب برصيده: المساعد، وقواعد ترتيب الصفوف. الرقم لا يُعرض إلا إذا اتفقا، وإلا يُترك فارغاً ليُكتب يدوياً */
   async function readOne(file) {
-    var cv = await toCanvas(file), pk = pack(cv), p = parse(await ocr(pk || cv));
-    if (pk && (!p.rows.length || p.unsure)) { var p2 = parse(await ocr(cv)); if (p2.rows.length > p.rows.length || p2.rows.length === p.rows.length && !p2.unsure) p = p2; }
-    return p;
+    var cv = await toCanvas(file), pk = pack(cv), t = (await ocr([pk || cv]))[0], p = parse(t);
+    if (pk && !p.rows.length) { t = (await ocr([cv]))[0]; p = parse(t); }
+    var out = { rows: [], raw: t, ai: false, lost: p.lost || 0 };
+    if (!p.rows.length) return out;
+    var m = null;
+    try { var r0 = await call('aiBalancesFromText', S.token, t); if (r0 && r0.rows) { m = {}; r0.rows.forEach(function (x) { m[nz(x.acct)] = x.amount; }); } } catch (e) { out.aiErr = String(e && e.message || e); }
+    out.ai = !!m;
+    p.rows.forEach(function (r) {
+      var pv = r.amount, a = m ? m[nz(r.acct)] : null, row = { acct: r.acct, amount: null, check: false };
+      if (!m) { row.amount = pv; row.check = pv != null; }
+      else if (a != null && pv != null && Math.abs(a - pv) < 0.005) row.amount = pv;
+      out.rows.push(row);
+    });
+    return out;
   }
 
   /* ---------- الواجهة ---------- */
@@ -4482,56 +4500,65 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var me = st = { step: 'busy' };
     body().innerHTML = '<div class="bi-busy"><span class="spin"></span><span>جارٍ قراءة الصورة…</span></div>';
     try {
-      var rows = [], unsure = false, lost = 0;
-      for (var i = 0; i < files.length; i++) { var r = await readOne(files[i]); rows = rows.concat(r.rows); unsure = unsure || r.unsure; lost += r.lost || 0; }
+      var rows = [], lost = 0, noAi = false, raw = '';
+      for (var i = 0; i < files.length; i++) { var r = await readOne(files[i]); rows = rows.concat(r.rows); lost += r.lost || 0; noAi = noAi || (r.rows.length && !r.ai); raw += (raw ? '\n----\n' : '') + (r.raw || ''); }
       if (st !== me || !body()) return;
       var res = build(rows);
-      if (!rows.length) { st = { step: 'pick' }; drawPick(lost ? 'الصورة غير واضحة كفاية لربط كل حساب برصيده. صوّر الشاشة باستقامة ومن قرب، أو استعمل لقطة شاشة.' : 'لم تُقرأ أرقام حسابات وأرصدة من الصورة. تأكد أنها واضحة وتُظهر عمودي الحساب والرصيد.'); return; }
+      if (!rows.length) { st = { step: 'pick', raw: raw }; drawPick(lost ? 'الصورة غير واضحة كفاية لربط كل حساب برصيده. صوّر الشاشة باستقامة ومن قرب، أو استعمل لقطة شاشة.' : 'لم تُقرأ أرقام حسابات وأرصدة من الصورة. تأكد أنها واضحة وتُظهر عمودي الحساب والرصيد.'); return; }
       if (!res.list.length) { st = { step: 'pick' }; drawPick('قُرئ ' + res.nAcc + ' حساباً لكن لا أحد منها مسجَّل في بطاقات الفروع. أضف رقم حساب الراجحي لكل فرع من بطاقته ثم أعد المحاولة.'); return; }
-      st = { step: 'review', res: res, unsure: unsure, lost: lost }; drawReview();
+      st = { step: 'review', res: res, lost: lost, noAi: noAi, raw: raw }; drawReview();
     } catch (e) { if (st !== me || !body()) return; st = { step: 'pick' }; drawPick(String(e && e.message || e)); }
   }
   function tile(b) { try { return brTile(b, !0); } catch (e) { return ''; } }
+  function ready() { return st.res.list.filter(function (r) { return r.amount != null; }); }
   function drawReview() {
     var el = body(); if (!el || !st || st.step !== 'review') return;
-    var R = st.res, n = R.list.length;
+    var R = st.res, n = ready().length, nb = R.list.length - n;
     var row = function (r, i) {
-      var same = r.old != null && Math.abs(r.amount - r.old) < 0.005, sub = r.accts.length === 1 ? '<span class="mono">' + h(r.accts[0].acct) + '</span>' : (r.accts.length === 2 ? 'حسابان' : r.accts.length + ' حسابات');
-      var note = r.part ? '<span class="bi-w">قُرئ ' + r.accts.length + ' من ' + r.reg + ' حسابات</span>' : r.unsure ? '<span class="bi-w">تحقق من الرقم</span>' : '';
+      var none = r.amount == null, same = !none && r.old != null && Math.abs(r.amount - r.old) < 0.005, sub = r.accts.length === 1 ? '<span class="mono">' + h(r.accts[0].acct) + '</span>' : (r.accts.length === 2 ? 'حسابان' : r.accts.length + ' حسابات');
+      var note = !none ? (r.check ? '<span class="bi-w">تحقق من الرقم</span>' : '') : r.part ? '<span class="bi-w">في الصورة ' + r.accts.length + ' من ' + r.reg + ' حسابات</span>' : '<span class="bi-w">لم يُقرأ الرصيد بثقة</span>';
       return '<div class="bi-r"><div class="bi-ic">' + tile(r.b) + '</div><div class="bi-n"><b>' + h(r.name) + '</b><span>' + sub + '</span>' + note + '</div>' +
-        '<div class="bi-v"><button type="button" class="bi-amt num' + (r.amount < 0 ? ' neg' : '') + (r.unsure || r.part ? ' chk' : '') + '" data-i="' + i + '" title="اضغط للتصحيح"><bdi dir="ltr">' + m2(r.amount) + '</bdi></button>' +
-        '<span class="num ' + (r.old == null ? '' : same ? '' : r.amount > r.old ? 'up' : 'dn') + '">' + (r.old == null ? 'لم يُسجَّل من قبل' : same ? 'بلا تغيير' : 'كان <bdi dir="ltr">' + m2(r.old) + '</bdi>') + '</span></div></div>';
+        '<div class="bi-v">' + (none ? '<button type="button" class="bi-amt chk" data-i="' + i + '">اكتب الرصيد</button><span>لن يُحدَّث</span>' :
+        '<button type="button" class="bi-amt num' + (r.amount < 0 ? ' neg' : '') + (r.check ? ' chk2' : '') + '" data-i="' + i + '" title="اضغط للتصحيح"><bdi dir="ltr">' + m2(r.amount) + '</bdi></button>' +
+        '<span class="num ' + (r.old == null ? '' : same ? '' : r.amount > r.old ? 'up' : 'dn') + '">' + (r.old == null ? 'لم يُسجَّل من قبل' : same ? 'بلا تغيير' : 'كان <bdi dir="ltr">' + m2(r.old) + '</bdi>') + '</span>') + '</div></div>';
     };
     var unk = R.unknown.map(function (u) {
-      return '<div class="bi-r unk"><div class="bi-ic"><span class="bi-q">؟</span></div><div class="bi-n"><b>حساب غير مسجّل لأي فرع</b><span class="mono">' + h(u.acct) + '</span></div><div class="bi-v"><span class="bi-amt off num"><bdi dir="ltr">' + m2(u.amount) + '</bdi></span><span>لن يُحدَّث</span></div></div>';
+      return '<div class="bi-r unk"><div class="bi-ic"><span class="bi-q">؟</span></div><div class="bi-n"><b>حساب غير مسجّل لأي فرع</b><span class="mono">' + h(u.acct) + '</span></div><div class="bi-v"><span class="bi-amt off num"><bdi dir="ltr">' + (u.amount == null ? '—' : m2(u.amount)) + '</bdi></span><span>لن يُحدَّث</span></div></div>';
     }).join('');
-    el.innerHTML = '<div class="bi-tags"><span class="bi-t ok">قُرئ ' + R.nAcc + ' ' + (R.nAcc > 10 ? 'حساباً' : R.nAcc > 2 ? 'حسابات' : 'حساب') + '</span><span class="bi-t">' + n + ' ' + (n > 10 ? 'فرعاً' : n > 2 ? 'فروع' : 'فرع') + '</span>' + (R.unknown.length ? '<span class="bi-t warn">' + (R.unknown.length === 1 ? 'حساب غير مسجّل' : R.unknown.length + ' حسابات غير مسجّلة') + '</span>' : '') + '</div>' +
-      (st.lost ? '<div class="bi-al">لم تُقرأ كل الحسابات في الصورة بوضوح. طابق كل رصيد مع الصورة قبل الاعتماد، أو أعد التصوير.</div>' : st.unsure ? '<div class="bi-al">ترتيب الأرقام في الصورة غير واضح. طابق كل رصيد مع الصورة قبل الاعتماد.</div>' : '') +
+    var cnt = function (k, one, two, few, many) { return k === 1 ? one : k === 2 ? two : k + ' ' + (k > 10 ? many : few); };
+    el.innerHTML = '<div class="bi-tags"><span class="bi-t ok">قُرئ ' + R.nAcc + ' ' + (R.nAcc > 10 ? 'حساباً' : R.nAcc > 2 ? 'حسابات' : 'حساب') + '</span><span class="bi-t">' + R.list.length + ' ' + (R.list.length > 10 ? 'فرعاً' : R.list.length > 2 ? 'فروع' : 'فرع') + '</span>' + (R.unknown.length ? '<span class="bi-t warn">' + (R.unknown.length === 1 ? 'حساب غير مسجّل' : R.unknown.length + ' حسابات غير مسجّلة') + '</span>' : '') + '</div>' +
+      (st.noAi ? '<div class="bi-al">المساعد غير متاح الآن، فلم تُراجَع القراءة مرتين. طابق كل رصيد مع الصورة قبل الاعتماد.</div>' : '') + (nb ? '<div class="bi-al">' + cnt(nb, 'فرع واحد لم يُقرأ رصيده', 'فرعان لم يُقرأ رصيدهما', 'فروع لم تُقرأ أرصدتها', 'فرعاً لم تُقرأ أرصدتها') + ' بثقة. اكتب الرصيد يدوياً أو اتركه بلا تحديث.</div>' : '') +
       '<div class="bi-list">' + R.list.map(row).join('') + unk + '</div>' +
       (R.missing.length ? '<div class="hint" style="margin:0">ليست في الصورة ولن تتغير: ' + h(R.missing.join('، ')) + '</div>' : '') +
-      '<div class="hint" style="margin:0">راجع الأرقام قبل الاعتماد. اضغط أي رقم لتصحيحه.</div><div id="biE" class="err" hidden></div>' +
-      '<div class="acts"><button class="btn primary" id="biGo" type="button">اعتماد تحديث ' + (n === 1 ? 'فرع واحد' : n === 2 ? 'فرعين' : n + (n > 10 ? ' فرعاً' : ' فروع')) + '</button><button class="btn ghost" id="biBack" type="button">صورة أخرى</button></div>';
+      '<div class="hint" style="margin:0">راجع الأرقام قبل الاعتماد. اضغط أي رقم لتصحيحه.' + (st.raw ? ' <button type="button" class="bi-lnk" id="biRaw">نسخ النص المقروء</button>' : '') + '</div><div id="biE" class="err" hidden></div>' +
+      '<div class="acts"><button class="btn primary" id="biGo" type="button"' + (n ? '' : ' disabled') + '>' + (n ? 'اعتماد تحديث ' + cnt(n, 'فرع واحد', 'فرعين', 'فروع', 'فرعاً') : 'لا يوجد رصيد للاعتماد') + '</button><button class="btn ghost" id="biBack" type="button">صورة أخرى</button></div>';
     [].forEach.call(el.querySelectorAll('button.bi-amt'), function (b) { b.onclick = function () { edit(b); }; });
     el.querySelector('#biBack').onclick = function () { st = { step: 'pick' }; drawPick(''); };
     el.querySelector('#biGo').onclick = save;
+    if (el.querySelector('#biRaw')) el.querySelector('#biRaw').onclick = function () {
+      var done = function () { try { toast('تم نسخ النص'); } catch (e) {} };
+      try { navigator.clipboard.writeText(st.raw).then(done, function () { fall(); }); } catch (e) { fall(); }
+      function fall() { try { var t = document.createElement('textarea'); t.value = st.raw; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); done(); } catch (e) {} }
+    };
   }
   function edit(btn) {
     var r = st.res.list[Number(btn.dataset.i)], inp = document.createElement('input');
-    inp.className = 'field num bi-in'; inp.setAttribute('inputmode', 'decimal'); inp.setAttribute('autocomplete', 'off'); inp.dir = 'ltr'; inp.value = m2(r.amount);
+    inp.className = 'field num bi-in'; inp.setAttribute('inputmode', 'decimal'); inp.setAttribute('autocomplete', 'off'); inp.dir = 'ltr'; inp.value = r.amount == null ? '' : m2(r.amount);
     btn.parentNode.replaceChild(inp, btn); inp.focus(); inp.select();
     var done = function () {
       var raw = lat(inp.value).replace(/[,\s]/g, ''), v = Number(raw);
-      if (raw !== '' && isFinite(v) && Math.abs(v) <= 1e11) { r.amount = Math.round(v * 100) / 100; r.unsure = false; r.part = false; }
+      if (raw !== '' && isFinite(v) && Math.abs(v) <= 1e11) { r.amount = Math.round(v * 100) / 100; r.unsure = false; r.part = false; r.check = false; }
       drawReview();
     };
     inp.onblur = done; inp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
   }
   async function save() {
-    var go = body().querySelector('#biGo'), er = body().querySelector('#biE'), R = st.res; er.hidden = true;
+    var go = body().querySelector('#biGo'), er = body().querySelector('#biE'), L = ready(); er.hidden = true;
+    if (!L.length) return;
     try { busy(go, !0); } catch (e) {}
     try {
-      S.bal = await call('setBalances', S.token, R.list.map(function (r) { return { branch: r.name, amount: r.amount }; }));
-      var n = R.list.length; st = null; closeModal();
+      S.bal = await call('setBalances', S.token, L.map(function (r) { return { branch: r.name, amount: r.amount }; }));
+      var n = L.length; st = null; closeModal();
       toast('تم تحديث ' + (n === 1 ? 'رصيد فرع واحد' : n === 2 ? 'رصيد فرعين' : 'أرصدة ' + n + (n > 10 ? ' فرعاً' : ' فروع')));
       try { if (S.view === 'home' || !S.view) render(); } catch (e) {}
     } catch (e) { er.textContent = String(e && e.message || e); er.hidden = false; try { busy(go, !1); } catch (x) {} }
@@ -4559,11 +4586,58 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     '.bi-ic{flex:none}.bi-q{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:#fff4e5;color:#b45309;font-weight:800}' +
     '.bi-n{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.bi-n b{font-size:14px}.bi-n span{font-size:11.5px;color:var(--ink-3)}.bi-n .mono{direction:ltr;text-align:right;overflow:hidden;text-overflow:ellipsis}.bi-n .bi-w{color:#b45309;font-weight:700}.bi-r.unk .bi-n b{color:#b45309}' +
     '.bi-v{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left}.bi-v>span{font-size:11.5px;color:var(--ink-3)}.bi-v>span.up{color:#15803d}.bi-v>span.dn{color:#b42318}' +
-    '.bi-amt{border:0;background:none;padding:0;font:inherit;font-weight:800;font-size:15px;color:var(--ink);cursor:pointer;border-bottom:1px dashed var(--line-2)}.bi-amt.neg{color:#b42318}.bi-amt.chk{color:#b45309}.bi-amt.off{color:var(--ink-3);cursor:default;border-bottom:0}' +
+    '.bi-amt{border:0;background:none;padding:0;font:inherit;font-weight:800;font-size:15px;color:var(--ink);cursor:pointer;border-bottom:1px dashed var(--line-2)}.bi-amt.neg{color:#b42318}.bi-amt.chk{color:#b45309;font-size:13.5px}.bi-amt.chk2{color:#b45309}.bi-lnk{border:0;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}.bi-amt.off{color:var(--ink-3);cursor:default;border-bottom:0}' +
     '.bi-in{width:132px;padding:5px 8px;font-size:14px;font-weight:700;text-align:left}';
   document.head.appendChild(css);
   var q = 0;
   function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; place(); }, 180); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); place(); } catch (e) {} }
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
   window.balImg = { parse: parse, pack: pack, build: build, read: function (f) { return read(f); } };
+})();
+
+/* ===== الإيصال الأقدم من 30 يوماً: لا يُسجَّل حتى يؤكده مسؤول التحويلات ===== */
+(function () {
+  'use strict';
+  var MAXD = 30;
+  function age(r) {
+    try {
+      var d = String(r && r.parsed && r.parsed.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return 0;
+      var t = Date.parse(d + 'T00:00:00+03:00'), t0 = Date.parse(todayStr() + 'T00:00:00+03:00');
+      return isNaN(t) ? 0 : Math.floor((t0 - t) / 864e5);
+    } catch (e) { return 0; }
+  }
+  function old(r) { return !!r && !r.result && r.status !== 'dup' && r.status !== 'unread' && !!r.parsed && !r.parsed.oldOk && age(r) > MAXD; }
+  function officer() { try { return S.user.role === 'officer'; } catch (e) { return false; } }
+  function hold() { try { (S.rc || []).forEach(function (r) { if (old(r)) r.include = false; }); } catch (e) {} }
+  function deco() {
+    var t = document.getElementById('rcOut'); if (!t) return;
+    [].forEach.call(t.querySelectorAll('input[data-inc]'), function (ck) {
+      var i = Number(ck.dataset.inc), r = S.rc[i]; if (!old(r)) return;
+      var tr = ck.closest('tr'); if (!tr) return;
+      ck.checked = false; ck.disabled = true; tr.classList.add('rc-old');
+      var td = tr.lastElementChild; if (!td) return;
+      td.innerHTML = '<div class="rc-oldc"><span class="tag warn">قديم · ' + age(r) + ' يوماً</span>' +
+        (officer() ? '<button class="btn ghost sm" type="button" data-oldok="' + i + '">تأكيد</button>' : '<span class="rc-oldn">بانتظار تأكيد مسؤول التحويلات</span>') + '</div>';
+    });
+    [].forEach.call(t.querySelectorAll('[data-oldok]'), function (b) {
+      b.onclick = function () {
+        var r = S.rc[Number(b.dataset.oldok)]; if (!r || !r.parsed || !officer()) return;
+        r.parsed.oldOk = true; r.include = r.status === 'ok' || ((r.status === 'none' || r.status === 'in') && !!r.ownB);
+        drawReceipts();
+      };
+    });
+  }
+  function wrap() {
+    if (typeof window.drawReceipts !== 'function' || typeof window.autoMatch !== 'function' || typeof window.rcPayload !== 'function' || typeof window.applyReceipts !== 'function') return false;
+    if (!window.drawReceipts._old) { var d0 = window.drawReceipts; window.drawReceipts = function () { hold(); var r = d0.apply(this, arguments); try { deco(); } catch (e) {} return r; }; window.drawReceipts._old = 1; }
+    if (!window.autoMatch._old) { var a0 = window.autoMatch; window.autoMatch = function () { var r = a0.apply(this, arguments); hold(); return r; }; window.autoMatch._old = 1; }
+    if (!window.rcPayload._old) { var p0 = window.rcPayload; window.rcPayload = function (t) { var o = p0.apply(this, arguments); if (t && t.oldOk === true) o.oldOk = true; return o; }; window.rcPayload._old = 1; }
+    if (!window.applyReceipts._old) { var x0 = window.applyReceipts; var w = function () { hold(); return x0.apply(this, arguments); }; w._old = 1; if (x0._ib) w._ib = 1; window.applyReceipts = w; }
+    return true;
+  }
+  window.rcOld = old; window.rcOldAge = age;
+  var css = document.createElement('style');
+  css.textContent = 'tr.rc-old>td{background:#fffaf2}.rc-oldc{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.rc-oldc .btn{padding:5px 12px;font-size:12.5px}.rc-oldn{font-size:11.5px;color:#b45309}';
+  document.head.appendChild(css);
+  var iv = setInterval(function () { if (wrap()) clearInterval(iv); }, 400);
 })();
