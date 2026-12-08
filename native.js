@@ -4641,3 +4641,187 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   document.head.appendChild(css);
   var iv = setInterval(function () { if (wrap()) clearInterval(iv); }, 400);
 })();
+
+/* ===== حوالات الراجحي في المقدمة دائماً مهما كانت التصفية أو الترتيب ===== */
+(function () {
+  'use strict';
+  function wrap() {
+    if (typeof window.filtered !== 'function' || typeof window.isRajhi !== 'function') return false;
+    if (window.filtered._rj) return true;
+    var f0 = window.filtered;
+    var w = function () {
+      var l = f0.apply(this, arguments);
+      try { if (!Array.isArray(l) || l.length < 2) return l; var a = [], b = []; l.forEach(function (t) { (isRajhi(t.iban) ? a : b).push(t); }); return a.concat(b); } catch (e) { return l; }
+    };
+    w._rj = 1; window.filtered = w; return true;
+  }
+  var iv = setInterval(function () { if (wrap()) clearInterval(iv); }, 300);
+})();
+
+/* ===== مطابقة الإيصالات بالطلبات: شرط التاريخ وطريقة المطابقة من الإعدادات ===== */
+(function () {
+  'use strict';
+  var EARLY = 2;
+  function cfg() {
+    var m = {}; try { m = (S.settings.pro || {}).rcMatch || {}; } catch (e) {}
+    var t = Number(m.tol);
+    return { mode: ['name', 'amt', 'iban'].indexOf(m.mode) >= 0 ? m.mode : 'amt', tol: isFinite(t) && t >= 0 ? t : 10 };
+  }
+  function day(s) { s = String(s || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NaN; return Date.parse(s + 'T00:00:00+03:00'); }
+  function tooEarly(rcDate, t) { var d = day(rcDate), c = day(t && t.createdAt); return !isNaN(d) && !isNaN(c) && d < c - EARLY * 864e5; }
+  function diff(amount, t) { try { return Math.min(Math.abs(amount - netOf(t)), Math.abs(amount - Number(t.amount))); } catch (e) { return Math.abs(amount - Number(t.amount)); } }
+  function wrap() {
+    if (typeof window.matchReceipt !== 'function' || typeof window.autoMatch !== 'function' || typeof window.drawReceipts !== 'function') return false;
+    if (!window.matchReceipt._mm) {
+      var m0 = window.matchReceipt;
+      var mw = function (p) {
+        var r = m0.apply(this, arguments);
+        try {
+          if (r && r.cands && r.cands.length && p && !p.incoming) {
+            var late = r.cands.filter(function (c) { return tooEarly(p.date, c.t) && !(p.trId && p.trId === c.t.id); });
+            if (late.length) { r.cands = r.cands.filter(function (c) { return late.indexOf(c) < 0; }); r.late = late[0].t.id; }
+            var amt = Number(p.amount) || 0;
+            r.cands = r.cands.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return (b.c.s - a.c.s) || (diff(amt, a.c.t) - diff(amt, b.c.t)) || (a.i - b.i); }).map(function (x) { return x.c; });
+          }
+        } catch (e) {}
+        return r;
+      };
+      mw._mm = 1; window.matchReceipt = mw;
+    }
+    if (!window.autoMatch._mm) {
+      var a0 = window.autoMatch;
+      var aw = function () {
+        var r = a0.apply(this, arguments);
+        try {
+          var c = cfg();
+          (S.rc || []).forEach(function (a) {
+            if (a.result || !a.parsed || a.incoming || a.status === 'dup' || a.status === 'unread' || a.status === 'pair') return;
+            a.lateReq = '';
+            if (!a.requestId) { try { var q = window.matchReceipt(a.parsed); a.lateReq = q && q.late || ''; } catch (e) {} return; }
+            if (a.status !== 'ok' && a.status !== 'check') return;
+            var t = (S.data || []).find(function (x) { return x.id === a.requestId; }); if (!t) return;
+            var why = a.why || [], byId = why.indexOf('رقم الطلب') >= 0, nm = why.indexOf('الاسم') >= 0, ac = why.indexOf('حساب المستفيد') >= 0, weak = why.indexOf('تأكد من المستفيد') >= 0;
+            var d = diff(a.amount, t), eq = d < 0.01;
+            if (byId || weak) return;
+            if (c.mode === 'name') {
+              if (a.status === 'check' && (nm || ac) && why.indexOf('الفرع') >= 0 && d <= c.tol + 0.004) { a.status = 'ok'; a.include = true; if (!eq) a.why = why.filter(function (w) { return w !== 'المبلغ مختلف'; }).concat(['فرق المبلغ ' + d.toFixed(2)]); }
+            } else if (c.mode === 'iban') {
+              if (a.status === 'ok' && !(nm && ac && eq)) { a.status = 'check'; a.include = false; a.why = why.concat([!ac ? 'الآيبان غير مطابق' : !nm ? 'الاسم غير مطابق' : 'المبلغ مختلف']); }
+            } else {
+              if (a.status === 'ok' && !(nm || ac)) { a.status = 'check'; a.include = false; }
+            }
+          });
+        } catch (e) {}
+        return r;
+      };
+      aw._mm = 1; if (a0._old) aw._old = 1; window.autoMatch = aw;
+    }
+    if (!window.drawReceipts._mm) {
+      var d0 = window.drawReceipts;
+      var dw = function () {
+        var r = d0.apply(this, arguments);
+        try {
+          var t = document.getElementById('rcOut');
+          t && [].forEach.call(t.querySelectorAll('input[data-inc]'), function (ck) {
+            var a = S.rc[Number(ck.dataset.inc)]; if (!a || !a.lateReq || a.requestId || a.result) return;
+            var td = ck.closest('tr') && ck.closest('tr').lastElementChild; if (!td || td.querySelector('.rc-late')) return;
+            td.insertAdjacentHTML('beforeend', '<div class="rc-late">الطلب ' + String(a.lateReq).replace(/[<>&"]/g, '') + ' رُفع بعد الحوالة بأكثر من يومين</div>');
+          });
+        } catch (e) {}
+        return r;
+      };
+      dw._mm = 1; if (d0._old) dw._old = 1; window.drawReceipts = dw;
+    }
+    return true;
+  }
+  /* ---------- خانة الإعداد في «الضوابط والحماية» ---------- */
+  function esc2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function setRow() {
+    var rd = document.getElementById('pcRd'); if (!rd || document.getElementById('pcMm')) return;
+    var host = rd.closest('.pro-opt'); if (!host) return;
+    var c = cfg(), n = document.createElement('div'); n.className = 'pro-opt';
+    n.innerHTML = '<div class="pro-ot"><b>مطابقة الإيصالات بالطلبات</b><span>الإيصال المسحوب يُطابَق مع طلب المورد ويُغلق الطلب تلقائياً حسب الاختيار. يُشترط أن يكون تاريخ الحوالة من يوم رفع الطلب أو بعده، أو قبله بيومين كحد أقصى.</span>' +
+      '<div class="pro-in" style="margin-top:10px;flex-wrap:wrap;gap:8px"><select class="field" id="pcMm" style="width:auto;min-width:250px">' +
+      [['name', 'اسم المورد'], ['amt', 'اسم المورد والمبلغ'], ['iban', 'اسم المورد والمبلغ والآيبان']].map(function (o) { return '<option value="' + o[0] + '"' + (c.mode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+      '</select><span class="pc-mt">فرق المبلغ المسموح حتى</span><input class="field num pc-mt" id="pcMt" type="number" min="0" step="1" value="' + esc2(c.tol) + '" style="width:90px"><span class="pc-mt">ر.س</span></div></div>';
+    host.parentNode.insertBefore(n, host);
+    var sync = function () { var on = n.querySelector('#pcMm').value === 'name'; [].forEach.call(n.querySelectorAll('.pc-mt'), function (e) { e.style.display = on ? '' : 'none'; }); };
+    n.querySelector('#pcMm').onchange = sync; sync();
+  }
+  function hookCall() {
+    if (typeof window.call !== 'function' || window.call._mm) return;
+    var c0 = window.call;
+    var cw = function (fn) {
+      try {
+        if (fn === 'proSet' && arguments[2] && typeof arguments[2] === 'object' && !arguments[2].rcMatch) {
+          var m = document.getElementById('pcMm'), t = document.getElementById('pcMt');
+          if (m) arguments[2].rcMatch = { mode: m.value, tol: Number(t && t.value) || 0 };
+        }
+      } catch (e) {}
+      return c0.apply(this, arguments);
+    };
+    cw._mm = 1; window.call = cw;
+  }
+  var css = document.createElement('style');
+  css.textContent = '.rc-late{font-size:11.5px;color:#b45309;margin-top:4px;max-width:190px;white-space:normal;line-height:1.5}';
+  document.head.appendChild(css);
+  var iv = setInterval(function () { hookCall(); if (wrap()) clearInterval(iv); }, 350);
+  var q = 0;
+  function obs() { try { new MutationObserver(function () { if (!q) { q = 1; setTimeout(function () { q = 0; try { hookCall(); setRow(); } catch (e) {} }, 200); } }).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+  window.rcMatchCfg = cfg;
+})();
+
+/* ===== زر واحد للحوالات التي ذكّرت بها الفروع، بدل العلامات والأشرطة ===== */
+(function () {
+  'use strict';
+  var ROLES = ['admin', 'officer', 'accmgr', 'cfo'];
+  var BELL = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+  function can() { try { return ROLES.indexOf(S.user.role) >= 0; } catch (e) { return false; } }
+  function isRem(t) { try { var s = ST(); return Number(t.reminders) > 0 && (t.status === s.NEW || t.status === s.PROC) && !t.shareOnly; } catch (e) { return false; } }
+  function list() { try { return (S.data || []).filter(isRem); } catch (e) { return []; } }
+  function wrap() {
+    if (typeof window.filtered !== 'function') return false;
+    if (window.filtered._rm) return true;
+    var f0 = window.filtered;
+    var w = function () { var l = f0.apply(this, arguments); try { if (S.f && S.f.rem && can() && Array.isArray(l)) return l.filter(isRem); } catch (e) {} return l; };
+    w._rm = 1; if (f0._rj) w._rj = 1; window.filtered = w; return true;
+  }
+  function redraw() { try { refreshRequests(); } catch (e) { try { render(); } catch (x) {} } }
+  function setOn(on) {
+    if (!S.f) return;
+    if (on) { S._remSt = S.f.st; S.f.st = 'active'; S.f.rem = true; }
+    else { S.f.rem = false; if (S._remSt != null) { S.f.st = S._remSt; S._remSt = null; } }
+    redraw();
+  }
+  function place() {
+    try {
+      var st = document.getElementById('tbSt'), old = document.getElementById('tbRem'), n = can() ? list().length : 0;
+      if (S.f && S.f.rem && !n) { S.f.rem = false; if (S._remSt != null) { S.f.st = S._remSt; S._remSt = null; } old && old.remove(); redraw(); return; }
+      if (!st || !n) { old && old.remove(); return; }
+      var on = !!(S.f && S.f.rem), key = n + '|' + (on ? 1 : 0);
+      if (old && old.dataset.k === key && old.previousElementSibling === st) return;
+      old && old.remove();
+      var b = document.createElement('button'); b.type = 'button'; b.id = 'tbRem'; b.dataset.k = key;
+      var ref = document.getElementById('tbF'); b.className = (ref ? ref.className : 'btn ghost') + ' tb-rem' + (on ? ' on' : '');
+      b.title = on ? 'عرض كل الطلبات' : 'عرض الحوالات التي ذكّرت بها الفروع فقط';
+      b.innerHTML = BELL + '<span>تذكيرات</span><b>' + n + '</b>';
+      st.parentNode.insertBefore(b, st.nextSibling);
+    } catch (e) {}
+  }
+  document.addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target : null; if (!t) return;
+    if (t.closest('#tbRem')) { ev.preventDefault(); ev.stopPropagation(); setOn(!(S.f && S.f.rem)); return; }
+    if (t.closest('#tbClr') && S.f && S.f.rem) { S.f.rem = false; S._remSt = null; }
+  }, true);
+  var css = document.createElement('style');
+  css.textContent = '#remBar{display:none!important}.row .bell,.row.rem .bell{display:none!important}.row.rem{box-shadow:none!important;background:none!important}' +
+    '.tb-rem{display:inline-flex;align-items:center;gap:7px}.tb-rem svg{color:#b45309;flex:none}.tb-rem b{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#b45309;color:#fff;font-size:12.5px;font-weight:700}' +
+    '.tb-rem.on{border-color:#b45309!important;background:#fff4e5!important;color:#92400e!important}';
+  document.head.appendChild(css);
+  var iv = setInterval(function () { if (wrap()) clearInterval(iv); }, 300);
+  var q = 0;
+  function tick() { if (!q) { q = 1; setTimeout(function () { q = 0; place(); try { var x = document.getElementById('pcBm'); x && x.closest('.pro-opt') && (x.closest('.pro-opt').style.display = 'none'); } catch (e) {} }, 220); } }
+  function obs() { try { new MutationObserver(tick).observe(document.querySelector('#view') || document.body, { childList: true, subtree: true }); tick(); } catch (e) {} }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', obs) : obs();
+})();

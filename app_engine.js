@@ -2779,3 +2779,44 @@ API_FNS.aiBalancesFromText = 1;
     return r && typeof r.then === 'function' ? r.then(fin) : fin(r);
   };
 })();
+
+/* ===== مطابقة الإيصالات بالطلبات: طريقة المطابقة من الإعدادات، وشرط تاريخ الحوالة ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MODES = ['name', 'amt', 'iban'], EARLY = 2;
+  function rcMatch_(p) {
+    const m = p && p.rcMatch || {}, t = Number(m.tol);
+    return { mode: MODES.indexOf(m.mode) >= 0 ? m.mode : 'amt', tol: isFinite(t) && t >= 0 ? Math.min(100000, Math.round(t * 100) / 100) : 10 };
+  }
+  const pc0 = G.proClean_;
+  G.proClean_ = function (n, cur) {
+    const o = pc0.apply(this, arguments);
+    if (n && n.rcMatch) o.rcMatch = rcMatch_({ rcMatch: n.rcMatch });
+    return o;
+  };
+  const ps1 = G.publicSettings_;
+  G.publicSettings_ = function () { const r = ps1.apply(this, arguments); try { r.pro = r.pro || {}; r.pro.rcMatch = rcMatch_(pro_()); } catch (x) {} return r; };
+  const pi0 = G.proInfo, pst0 = G.proSet, fill = function (r) { try { if (r && r.pro) r.pro.rcMatch = rcMatch_(r.pro); } catch (x) {} return r; };
+  G.proInfo = function () { return fill(pi0.apply(this, arguments)); };
+  G.proSet = function () { const r = pst0.apply(this, arguments); return r && typeof r.then === 'function' ? r.then(fill) : fill(r); };
+  /* الحوالة لا تُربط تلقائياً بطلب رُفع بعدها بأكثر من يومين (الاختيار اليدوي من المسؤول مستثنى) */
+  const ap1 = G.applyReceipts;
+  G.applyReceipts = function (e, n) {
+    const items = [].concat(n || []).slice(0, 25), pass = [], held = [];
+    items.forEach(function (it) {
+      try {
+        if (it && it.requestId && !it.force) {
+          const p = it.parsed || {}, d = /^\d{4}-\d{2}-\d{2}$/.test(String(it.transferDate || '')) ? it.transferDate : p.date;
+          const t = !(p.trId && String(p.trId) === String(it.requestId)) && /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? findT_(it.requestId) : null;
+          const c = t ? String(t.createdAt || '').slice(0, 10) : '';
+          if (/^\d{4}-\d{2}-\d{2}$/.test(c) && ts_(d) < ts_(c) - EARLY * 864e5) { held.push({ i: it.i, ok: false, error: 'تاريخ الحوالة (' + d + ') قبل رفع الطلب ' + it.requestId + ' بأكثر من يومين. اختر الطلب يدوياً إن كنت متأكداً.' }); return; }
+        }
+      } catch (x) {}
+      pass.push(it);
+    });
+    const fin = function (res) { return (res || []).concat(held); };
+    if (!held.length) return ap1.call(this, e, n);
+    if (!pass.length) { auth_(e, ['officer', 'admin']); return fin([]); }
+    const r = ap1.call(this, e, pass);
+    return r && typeof r.then === 'function' ? r.then(fin) : fin(r);
+  };
+})();
