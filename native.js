@@ -5330,3 +5330,112 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   setInterval(bar, 1500);
   window.wtUi = { plan: plan, waits: waits };
 })();
+/* ===== رسالة جماعية: زر في المراسلات لمسؤول التحويلات ومدير النظام، وعلامة على الرسالة عند المستلم ===== */
+(function () {
+  'use strict';
+  var css = '#bcBtn{display:flex;align-items:center;gap:10px;width:calc(100% - 24px);margin:10px 12px 0;padding:10px 12px;border-radius:14px;border:1.5px solid #d9b46a;background:var(--card,#fff);cursor:pointer;font:inherit;text-align:right;color:inherit}' +
+    '#bcBtn .ic{width:36px;height:36px;border-radius:11px;background:#0b1e3a;color:#d9b46a;display:flex;align-items:center;justify-content:center;flex:none}#bcBtn .ic svg{width:19px;height:19px}' +
+    '#bcBtn b{display:block;font-size:14px}#bcBtn small{display:block;font-size:12px;color:var(--ink-3,#6b7890);margin-top:1px}' +
+    '#bcV{position:absolute;inset:0;z-index:5;background:var(--bg,#f4f6fa);display:flex;flex-direction:column;border-radius:inherit;overflow:hidden}' +
+    '#bcV .bc-b{flex:1;overflow:auto;padding:12px}#bcV .bc-l{font-size:13px;font-weight:700;color:var(--ink-2,#3b475c);margin:4px 0 8px}' +
+    '#bcV .bc-ch{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}#bcV .bc-ch button{border:1px solid var(--line-2,#d5dce8);background:var(--card,#fff);border-radius:99px;padding:7px 13px;font:700 13px inherit;font-family:inherit;color:var(--ink-2,#3b475c);cursor:pointer}' +
+    '#bcV .bc-ch button.on{background:#0b1e3a;border-color:#0b1e3a;color:#fff}' +
+    '#bcV .bc-q{width:100%;border:1px solid var(--line-2,#d5dce8);border-radius:12px;padding:9px 12px;font:inherit;margin-bottom:8px;background:var(--card,#fff)}' +
+    '#bcV .bc-ls{background:var(--card,#fff);border:1px solid var(--line-2,#e1e6ee);border-radius:14px;padding:2px 12px;max-height:34vh;overflow:auto;margin-bottom:12px}' +
+    '#bcV .bc-r{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line,#edf0f5);cursor:pointer;font-size:14px}#bcV .bc-r:last-child{border-bottom:0}' +
+    '#bcV .bc-r input{width:19px;height:19px;accent-color:#0a7d5a;flex:none}#bcV .bc-r small{color:var(--ink-3,#6b7890);font-size:12px}' +
+    '#bcV textarea{width:100%;min-height:96px;resize:vertical;border:1px solid var(--line-2,#d5dce8);border-radius:14px;padding:11px 12px;font:inherit;line-height:1.7;background:var(--card,#fff)}' +
+    '#bcV .bc-f{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3,#6b7890);margin-top:7px}#bcV .bc-f button{border:0;background:none;color:var(--brand,#00286c);font:700 12.5px inherit;font-family:inherit;cursor:pointer;padding:4px 0}' +
+    '#bcV .bc-ft{padding:10px 12px;border-top:1px solid var(--line-2,#e1e6ee);background:var(--card,#fff)}#bcV .bc-go{width:100%;padding:12px;border-radius:14px;border:0;background:#0a7d5a;color:#fff;font:700 15px inherit;font-family:inherit;cursor:pointer}#bcV .bc-go:disabled{opacity:.5;cursor:default}' +
+    '.cm .bc-tg{display:block;font-size:11px;font-weight:700;color:#a5631a;margin-bottom:3px}';
+  var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  var GROUPS = [['all', 'الجميع'], ['branch', 'محاسبو الفروع'], ['brmgr', 'مدراء الفروع'], ['central', 'المحاسب المركزي'], ['none', 'اختيار يدوي']];
+  var B = { users: null, sel: {}, q: '', file: null, busy: false };
+  function role() { try { return S.user.role; } catch (e) { return ''; } }
+  function can() { var r = role(); return r === 'officer' || r === 'admin'; }
+  function e2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function count() { return Object.keys(B.sel).filter(function (k) { return B.sel[k]; }).length; }
+  function groupOn(g) {
+    if (!B.users || !B.users.length) return false;
+    if (g === 'none') return !count();
+    var L = g === 'all' ? B.users : B.users.filter(function (u) { return u.role === g; });
+    return L.length > 0 && L.every(function (u) { return B.sel[u.u]; });
+  }
+  function draw() {
+    var v = document.getElementById('bcV'); if (!v) return;
+    var n = count(), q = B.q.trim();
+    v.querySelector('.bc-ch').innerHTML = GROUPS.filter(function (g) { return g[0] === 'all' || g[0] === 'none' || (B.users || []).some(function (u) { return u.role === g[0]; }); })
+      .map(function (g) { return '<button type="button" data-g="' + g[0] + '" class="' + (groupOn(g[0]) ? 'on' : '') + '">' + g[1] + '</button>'; }).join('');
+    var L = (B.users || []).filter(function (u) { return !q || (u.name + ' ' + u.roleTxt + ' ' + u.branch).indexOf(q) >= 0; });
+    v.querySelector('.bc-ls').innerHTML = B.users === null ? '<div class="chat-e"><span class="spin"></span></div>' : L.length ? L.map(function (u) {
+      return '<label class="bc-r"><input type="checkbox" data-u="' + e2(u.u) + '"' + (B.sel[u.u] ? ' checked' : '') + '><span><b>' + e2(u.name) + '</b> <small>· ' + e2(u.roleTxt + (u.branch ? ' · ' + u.branch : '')) + '</small></span></label>';
+    }).join('') : '<div class="chat-e">لا يوجد مستخدمون بهذا البحث.</div>';
+    var go = v.querySelector('.bc-go'); go.disabled = !n || B.busy; go.textContent = B.busy ? 'جارٍ الإرسال…' : n ? 'إرسال إلى ' + n + (n === 1 ? ' مستخدم' : n === 2 ? ' مستخدمَين' : n <= 10 ? ' مستخدمين' : ' مستخدماً') : 'اختر المستلمين';
+    v.querySelector('#bcFn').textContent = B.file ? B.file.name : 'تصل كل واحد في محادثته معك';
+    v.querySelector('#bcFx').hidden = !B.file;
+    [].forEach.call(v.querySelectorAll('[data-g]'), function (b) { b.onclick = function () {
+      var g = b.dataset.g;
+      if (g === 'none') { B.sel = {}; draw(); return; }
+      var L2 = g === 'all' ? B.users : B.users.filter(function (u) { return u.role === g; }), on = groupOn(g);
+      L2.forEach(function (u) { B.sel[u.u] = !on; }); draw();
+    }; });
+    [].forEach.call(v.querySelectorAll('[data-u]'), function (c) { c.onchange = function () { B.sel[c.dataset.u] = c.checked; draw(); }; });
+  }
+  function open(box) {
+    if (document.getElementById('bcV')) return;
+    B.sel = {}; B.q = ''; B.file = null; B.busy = false;
+    var v = document.createElement('div'); v.id = 'bcV';
+    v.innerHTML = '<div class="chat-h"><b>رسالة جماعية</b><button type="button" id="bcX" aria-label="رجوع">×</button></div>' +
+      '<div class="bc-b"><div class="bc-l">إلى</div><div class="bc-ch"></div><input class="bc-q" type="search" placeholder="ابحث باسم المستخدم أو الفرع…" autocomplete="off"><div class="bc-ls"></div>' +
+      '<div class="bc-l">الرسالة</div><textarea id="bcT" maxlength="1500" placeholder="اكتب رسالتك…"></textarea>' +
+      '<div class="bc-f"><button type="button" id="bcF">إرفاق ملف</button><span id="bcFn"></span><button type="button" id="bcFx" hidden>إزالة</button></div><input type="file" id="bcFi" hidden accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx"></div>' +
+      '<div class="bc-ft"><button type="button" class="bc-go" disabled>اختر المستلمين</button></div>';
+    box.style.position = box.style.position || 'fixed';
+    box.appendChild(v);
+    v.querySelector('#bcX').onclick = function () { v.remove(); };
+    v.querySelector('.bc-q').oninput = function () { B.q = this.value; draw(); };
+    var fi = v.querySelector('#bcFi');
+    v.querySelector('#bcF').onclick = function () { fi.value = ''; fi.click(); };
+    v.querySelector('#bcFx').onclick = function () { B.file = null; draw(); };
+    fi.onchange = function () {
+      var f = fi.files && fi.files[0]; if (!f) return;
+      if (f.size > 8 * 1024 * 1024) { toast('حجم الملف أكبر من 8 ميجابايت.', true); return; }
+      var r = new FileReader(); r.onload = function () { var s = String(r.result || ''); B.file = { name: f.name, mime: f.type || '', data: s.slice(s.indexOf(',') + 1) }; draw(); }; r.readAsDataURL(f);
+    };
+    v.querySelector('.bc-go').onclick = async function () {
+      var to = Object.keys(B.sel).filter(function (k) { return B.sel[k]; }), t = v.querySelector('#bcT').value.trim();
+      if (!to.length) return;
+      if (!t && !B.file) { toast('اكتب الرسالة أولاً.', true); v.querySelector('#bcT').focus(); return; }
+      B.busy = true; draw();
+      try {
+        var r = await call('dmBroadcast', S.token, to, t, B.file || undefined);
+        v.remove(); toast('أُرسلت الرسالة إلى ' + r.sent + (r.skipped ? ' — لم تصل ' + r.skipped + ' (حساب موقوف)' : ''));
+      } catch (e) { B.busy = false; draw(); toast(e.message || String(e), true); }
+    };
+    draw();
+    call('dmBcTargets', S.token).then(function (r) { B.users = (r && r.users) || []; draw(); }, function (e) { B.users = []; draw(); toast(e.message || String(e), true); });
+  }
+  function inject() {
+    var q = document.querySelector('#chat .dm-q'), box = document.getElementById('chat');
+    if (!q || !box || !can() || document.getElementById('bcBtn')) return;
+    var b = document.createElement('button'); b.type = 'button'; b.id = 'bcBtn';
+    b.innerHTML = '<span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M16 9a3 3 0 0 1 0 6"/><path d="M19 6a7 7 0 0 1 0 12"/></svg></span><span style="flex:1"><b>رسالة جماعية</b><small>للجميع أو لمن تحددهم</small></span>';
+    b.onclick = function () { open(box); };
+    q.parentNode.insertBefore(b, q);
+  }
+  /* علامة «رسالة جماعية» على الفقاعة */
+  function wrapBubble() {
+    if (typeof window.msgBubble !== 'function') return false;
+    if (window.msgBubble._bc) return true;
+    var b0 = window.msgBubble;
+    window.msgBubble = function (m) {
+      var h = b0.apply(this, arguments);
+      try { if (m && m.bc && !m.deleted) h = h.replace(/^(<div class="cm[^"]*"[^>]*>)/, '$1<span class="bc-tg">رسالة جماعية</span>'); } catch (e) {}
+      return h;
+    };
+    window.msgBubble._bc = 1; return true;
+  }
+  var iv = setInterval(function () { if (wrapBubble()) clearInterval(iv); }, 300);
+  new MutationObserver(function () { inject(); }).observe(document.documentElement, { childList: true, subtree: true });
+  window.bcUi = { open: function () { var b = document.getElementById('chat'); b && open(b); } };
+})();

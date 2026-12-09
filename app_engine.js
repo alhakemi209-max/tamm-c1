@@ -3363,3 +3363,78 @@ API_FNS.aiBalancesFromText = 1;
   G.canSee_ = function (u, t) { if (t && t.status === ST.WAIT && !seeWait_(u, t)) throw new Error('الطلب غير موجود.'); return cs0.apply(this, arguments); };
   G.waitInfo_ = function (name) { return bal_(name); };
 })();
+/* ===== رسالة جماعية من مسؤول التحويلات: تصل كل مستلم في محادثته الخاصة ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const BC_ROLES = ['officer', 'admin'], A_BC = 'رسالة جماعية';
+  try { const c = SCHEMA.dms.cols; if (!c.some(function (x) { return x[0] === 'bc'; })) c.push(['bc', 'رسالة جماعية']); } catch (x) {}
+  try { PUSH_TXT[A_BC] = 'رسالة من مسؤول التحويلات'; } catch (x) {}
+  /* المستلمون المتاحون */
+  G.dmBcTargets = function (e) {
+    const me = auth_(e, BC_ROLES), um = usersMap_();
+    return { users: rows_('users').filter(function (u) { return u.username !== me.username && u.active === 'نعم'; }).map(function (u) {
+      const r = u._role || u.role;
+      return { u: u.username, name: shownName_(um, u.username, me), role: r, roleTxt: ROLES[r] || r, branch: brTxt_(u) };
+    }) };
+  };
+  API_FNS.dmBcTargets = 1;
+  G.dmBroadcast = function (e, list, text, file) {
+    const me = auth_(e, BC_ROLES);
+    text = msgClean_(text);
+    const hasF = !!(file && file.data);
+    if (!text && !hasF) throw new Error('اكتب الرسالة أولاً.');
+    if (text.length > 1500) throw new Error('الرسالة طويلة جداً (الحد 1500 حرف).');
+    const want = [], seen = {};
+    [].concat(list || []).forEach(function (u) { u = String(u || '').trim(); if (u && !seen[u] && u !== me.username) { seen[u] = 1; want.push(u); } });
+    if (!want.length) throw new Error('اختر مستلماً واحداً على الأقل.');
+    if (want.length > 1000) throw new Error('عدد المستلمين كبير جداً.');
+    const c = CacheService.getScriptCache(), k = 'bc_' + me.username, n = Number(c.get(k) || 0);
+    if (n >= 5) throw new Error('أرسلت رسائل جماعية كثيرة خلال دقيقة. انتظر قليلاً.');
+    c.put(k, String(n + 1), 60);
+    const out = withLock_(function () {
+      const U = rows_('users').filter(function (u) { return seen[u.username] && u.active === 'نعم'; });
+      if (!U.length) throw new Error('لا يوجد مستلمون نشطون في التحديد.');
+      const at = Date.now(), md = hasF ? msgFileSave_(file) : null, rnd = Math.random().toString(36).slice(2, 6), t = now_();
+      const rows = U.map(function (p, i) {
+        return { id: 'D-' + at.toString(36) + rnd + i.toString(36), time: t, at: String(at), pair: dmPair_(me.username, p.username), fromUser: me.username, toUser: p.username,
+          text: text, readAt: '', media: md ? JSON.stringify(md) : '', editedAt: '', deletedAt: '', bc: '1' };
+      });
+      appendMany_('dms', rows);
+      const to = U.map(function (p) { return p.username; }), x = (shownName_(usersMap_(), me.username, U[0]) + ': ' + (text || msgFtxt_(md))).slice(0, 110);
+      try {
+        let r = []; try { r = JSON.parse(c.get('evts') || '[]'); } catch (y) { r = []; }
+        r.push({ t: at, a: 'dm', k: A_BC, id: '@*', to: to, b: '', b2: '', x: x, by: me.username });
+        r.length > 150 && (r = r.slice(-150));
+        c.put('evts', JSON.stringify(r), 21600);
+        c.put('crev', revNew_(), 21600);
+      } catch (y) {}
+      try { if (pushOn_()) _pushQ.push({ a: 'u', k: A_BC, to: to, b: '', b2: '', x: x, by: me.username }); } catch (y) {}
+      return { ok: true, sent: U.length, skipped: want.length - U.length };
+    });
+    return out;
+  };
+  API_FNS.dmBroadcast = 1;
+  /* إشعار الجوال للمستلمين فقط */
+  const pf0 = G.pushFor_;
+  if (typeof pf0 === 'function') G.pushFor_ = function (u, d) { if (d && d.a === 'u') return d.by !== u.username && Array.isArray(d.to) && d.to.indexOf(u.username) >= 0; return pf0.apply(this, arguments); };
+  /* التنبيه داخل النظام */
+  const pl0 = G.pulse;
+  if (typeof pl0 === 'function') G.pulse = function (e, rev, since) {
+    const r = pl0.apply(this, arguments);
+    try {
+      const f = Number(since) || 0;
+      if (f && r && r.dm) {
+        const me = authLite_(e); let ev = [];
+        try { ev = JSON.parse(CacheService.getScriptCache().get('evts') || '[]'); } catch (x) {}
+        const add = ev.filter(function (d) { return d.a === 'dm' && d.id === '@*' && d.t > f && d.by !== me.username && Array.isArray(d.to) && d.to.indexOf(me.username) >= 0; }).map(function (d) { return { from: d.by, x: d.x, t: d.t }; });
+        if (add.length) r.dm.news = (r.dm.news || []).concat(add).sort(function (a, b) { return a.t - b.t; }).slice(-8);
+      }
+    } catch (x) {}
+    return r;
+  };
+  /* علامة «رسالة جماعية» */
+  const dc0 = G.msgDecor_;
+  G.msgDecor_ = function (o, m) { const r = dc0.apply(this, arguments); try { if (m && m.bc === '1' && r && !r.deleted) r.bc = 1; } catch (x) {} return r; };
+  const pv0 = G.msgPreview_;
+  G.msgPreview_ = function (m) { const r = pv0.apply(this, arguments); return m && m.bc === '1' && !m.deletedAt ? 'رسالة جماعية: ' + r : r; };
+})();
