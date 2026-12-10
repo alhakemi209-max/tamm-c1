@@ -496,6 +496,18 @@
     };
     /* هل وصلت بيانات هذه المجموعة من السحابة فعلاً في هذا التشغيل؟ */
     this.serverSeen = function (c) { return !!seen[c]; };
+    /* دليل الدخول المشترك بين الكيانات: أسماء الدخول والكيانات فقط، بدون كلمات مرور */
+    this.dirGet = function () {
+      var r = db.collection('tamm').doc('_dir');
+      return r.get({ source: 'server' }).catch(function () { return r.get(); }).then(function (s) { return s.exists ? (s.data() || {}) : {}; });
+    };
+    this.dirPut = function (add, rem, ent, name) {
+      var o = {};
+      (add || []).forEach(function (k) { o[k] = FV.arrayUnion(ent); });
+      (rem || []).forEach(function (k) { o[k] = FV.arrayRemove(ent); });
+      if (name) o['n_' + ent] = String(name).slice(0, 120);
+      return Object.keys(o).length ? db.collection('tamm').doc('_dir').set(o, { merge: true }) : Promise.resolve();
+    };
     this.waitServer = function (c, ms) {
       var msg = 'تعذّر التأكد من بيانات النظام من السحابة. تحقق من الإنترنت ثم أعد فتح التطبيق.';
       if (seen[c]) return Promise.resolve();
@@ -805,6 +817,14 @@
 
   /* ---------- وضع محلي بدون سحابة (للتجربة قبل ربط Firebase) ---------- */
   TAMM.LocalBackend = function (cols) {
+    this.dirGet = function () { var d = lsGet('tamm_dir', {}); return Promise.resolve(d && typeof d === 'object' ? d : {}); };
+    this.dirPut = function (add, rem, ent, name) {
+      var d = lsGet('tamm_dir', {}); if (!d || typeof d !== 'object') d = {};
+      (add || []).forEach(function (k) { var l = d[k] || []; if (l.indexOf(ent) < 0) l.push(ent); d[k] = l; });
+      (rem || []).forEach(function (k) { d[k] = (d[k] || []).filter(function (x) { return x !== ent; }); });
+      if (name) d['n_' + ent] = name;
+      lsSet('tamm_dir', d); return Promise.resolve();
+    };
     var idb = null, timer = null, seq = {};
     function open() {
       return new Promise(function (res) {

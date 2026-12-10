@@ -1897,6 +1897,15 @@ function notesName_(s) {
   }).filter(function (p) { return (p.match(/[؀-ۿA-Za-z]/g) || []).length >= 3; });
   return parts.join(' ').slice(0, 150);
 }
+/* اسم لاتيني مشوّه من قراءة اسم عربي */
+function junkName_(s) {
+  s = String(s || '').replace(/[?؟]/g, ' ').trim();
+  if (!s || /[\u0600-\u06FF]/.test(s) || !/^[A-Za-z\s.\-&']+$/.test(s)) return false;
+  const w = s.split(/\s+/).filter(Boolean), sh = w.filter(function (x) { return x.length <= 2; }).length;
+  if (w.length >= 2 && sh / w.length >= 0.5) return true;
+  if (w.some(function (x) { return x !== x.toUpperCase() && (x.slice(1).match(/[A-Z]/g) || []).length >= 2; })) return true;
+  return !w.some(function (x) { return x.length >= 3 && /[aeiouy]/i.test(x); });
+}
 function linkMovement(e, mid, rid, force) {
   const u = auth_(e, ['officer', 'admin']);
   return withLock_(function () {
@@ -1909,7 +1918,7 @@ function linkMovement(e, mid, rid, force) {
     if (!b) throw new Error('الطلب غير موجود.');
     if ([ST.NEW, ST.PROC].indexOf(b.status) < 0) throw new Error('الطلب ' + b.id + ' ليس بانتظار التحويل (حالته: ' + b.status + ').');
     if (T.some(function (x) { return x.id !== b.id && x.movementId === m.id; })) throw new Error('الحوالة مرتبطة بطلب آخر.');
-    const V = rows_('vendors'), nm = String(m.toName || '').replace(/\?/g, '').trim() || notesName_(m.bankNotes);
+    const V = rows_('vendors'), nm0 = String(m.toName || '').replace(/\?/g, '').trim(), nm = (junkName_(nm0) ? '' : nm0) || notesName_(m.bankNotes);
     if (!force) {
       const w = rcIdCheck_(b, { toName: nm, toAccount: m.toAccount || '' }, V);
       if (w) throw new Error(w);
@@ -1919,7 +1928,7 @@ function linkMovement(e, mid, rid, force) {
     if (m.fromBranch && m.fromBranch !== b.branch) L.push({ time: now_(), username: u.username, id: b.id, action: 'ملاحظة', details: 'حُوّل من حساب ' + m.fromBranch + ' بدلاً من ' + b.branch });
     const vd = payFields_(u, b, { transferDate: m.date, bankRef: m.bankRef || m.id, paidAmount: r2_(Number(m.amount)), fileId: m.receiptId || '', fileName: m.receiptName || '', hash: m.receiptHash || '', movementId: m.id }, V, L);
     m.requestId = b.id; m.kind = 'سداد مورد';
-    if (!String(m.toName || '').replace(/[?\s]/g, '')) m.toName = b.vendorName;
+    if (!String(m.toName || '').replace(/[?\s]/g, '') || junkName_(m.toName)) m.toName = b.vendorName;
     if (!m.fromBranch) m.fromBranch = b.branch;
     write_('movements', m, m._r);
     write_('transfers', b, b._r);
@@ -3437,4 +3446,25 @@ API_FNS.aiBalancesFromText = 1;
   G.msgDecor_ = function (o, m) { const r = dc0.apply(this, arguments); try { if (m && m.bc === '1' && r && !r.deleted) r.bc = 1; } catch (x) {} return r; };
   const pv0 = G.msgPreview_;
   G.msgPreview_ = function (m) { const r = pv0.apply(this, arguments); return m && m.bc === '1' && !m.deletedAt ? 'رسالة جماعية: ' + r : r; };
+})();
+/* ===== مجموعة «موردين الرياض» قبل «موردين خارجيين» (تُضاف مرة واحدة لكل كيان) ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const NEW = 'موردين الرياض', EXT = 'موردين خارجيين';
+  function put_(L) { const i = L.indexOf(EXT); L.splice(i < 0 ? L.length : i, 0, NEW); return L; }
+  try { if (DEFAULTS.vendorGroups.indexOf(NEW) < 0) put_(DEFAULTS.vendorGroups); } catch (x) {}
+  let done = false;
+  function mig_() {
+    if (done) return; done = true;
+    try {
+      const s = settings_(); if (s.grpRiyadh) return;
+      withLock_(function () {
+        const s2 = settings_(); if (s2.grpRiyadh) return;
+        const L = (s2.vendorGroups || []).slice();
+        putSettings_({ vendorGroups: L.indexOf(NEW) < 0 ? put_(L) : L, grpRiyadh: true });
+      });
+    } catch (x) { done = false; }
+  }
+  const gd0 = G.getData;
+  G.getData = function () { mig_(); return gd0.apply(this, arguments); };
 })();
