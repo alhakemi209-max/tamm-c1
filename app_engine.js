@@ -3468,3 +3468,140 @@ API_FNS.aiBalancesFromText = 1;
   const gd0 = G.getData;
   G.getData = function () { mig_(); return gd0.apply(this, arguments); };
 })();
+
+/* ===== الربط التلقائي للإيصالات بطلباتها: المتأكد منه يُربط دون ضغط، ويُعلَّم ليظهر في «رُبطت تلقائياً اليوم» ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  try {
+    const add = function (t, list) { const c = SCHEMA[t].cols; list.forEach(function (x) { if (!c.some(function (y) { return y[0] === x[0]; })) c.push(x); }); };
+    add('transfers', [['autoLink', 'رُبط تلقائياً'], ['autoBy', 'ربطه تلقائياً']]);
+    add('movements', [['noAuto', 'لا يُربط تلقائياً بـ']]);
+  } catch (x) {}
+  const TR = { 'ب': 'b', 'ت': 't', 'ث': 't', 'ج': 'j', 'ح': 'h', 'خ': 'k', 'د': 'd', 'ذ': 'd', 'ر': 'r', 'ز': 'z', 'س': 's', 'ش': 's', 'ص': 's', 'ض': 'd', 'ط': 't', 'ظ': 'z', 'غ': 'j', 'ف': 'f', 'ق': 'k', 'ك': 'k', 'ل': 'l', 'م': 'm', 'ن': 'n', 'ه': 'h', 'ة': '' };
+  function sk_(s) {
+    let k = '', t = nameKey_(s);
+    try { t = coreName_(s) || t; } catch (x) {}
+    for (const ch of t) { if (TR[ch]) k += TR[ch]; else if (/[a-z]/.test(ch)) k += ch; }
+    k = k.replace(/kh/g, 'k').replace(/sh/g, 's').replace(/th/g, 't').replace(/dh/g, 'd').replace(/gh/g, 'j').replace(/ph/g, 'f').replace(/ch/g, 's').replace(/[qc]/g, 'k').replace(/g/g, 'j').replace(/p/g, 'b').replace(/v/g, 'f').replace(/x/g, 'ks').replace(/[aeiouwy]/g, '');
+    return k.replace(/(.)\1+/g, '$1');
+  }
+  /* تطابق الاسم بين العربية والإنجليزية (نجوم المواسم ↔ nujum almawasim) */
+  function trHit_(a, b) {
+    let x = sk_(a), y = sk_(b);
+    const ok = function () { return x.length >= 5 && y.length >= 5 && (x.indexOf(y) >= 0 || y.indexOf(x) >= 0); };
+    if (ok()) return true;
+    x = x.replace(/[ht]/g, ''); y = y.replace(/[ht]/g, '');
+    return ok();
+  }
+  G.trHit_ = trHit_;
+  function noList_(m) { return String((m && m.noAuto) || '').split(/[\s,]+/).filter(String); }
+  /* طريقة المطابقة من الإعدادات (الضوابط والحماية): اسم المورد / الاسم والمبلغ / الاسم والمبلغ والآيبان — والفرع شرط في الثلاث */
+  function cfg_() {
+    let m = {}; try { m = (pro_() || {}).rcMatch || {}; } catch (x) {}
+    const num = function (v, d) { const t = Number(v); return v !== '' && v != null && isFinite(t) && t >= 0 ? t : d; };
+    return { mode: ['name', 'amt', 'iban'].indexOf(m.mode) >= 0 ? m.mode : 'amt', tol: num(m.tol, 10), tols: m.tols && typeof m.tols === 'object' ? m.tols : {} };
+  }
+  function tol_(c, b, V) {
+    const v = (V || []).find(function (x) { return x.key === b.vendorKey; }) || {};
+    const g = String(b.group || v.group || '').trim(), t = g && c.tols[g] != null ? Number(c.tols[g]) : NaN;
+    return isFinite(t) && t >= 0 ? t : c.tol;
+  }
+  function diff_(m, b) { const a = Number(m.amount) || 0; return Math.min(Math.abs(a - Number(b.amount)), Math.abs(a - net_(b))); }
+  function mvName_(m) { const n = String(m.toName || '').replace(/\?/g, '').trim(); return (n && !junkName_(n) ? n : '') || notesName_(m.bankNotes); }
+  function accHit_(b, m, V) {
+    const acct = String(m.toAccount || ''); if (!acct) return false;
+    const vend = (V || []).find(function (v) { return v.key === b.vendorKey; }) || null;
+    return !!(b.iban && (acctEq_(b.iban, acct) || String(b.iban).length === 24 && acctEq_(String(b.iban).slice(6), acct)) || vend && vendorOfAcct_([vend], acct));
+  }
+  function nameHit_(b, nm) {
+    if (!nm) return false;
+    const a = coreName_(b.vendorName), c = coreName_(nm);
+    return a.length >= 4 && c.length >= 4 && (a.indexOf(c) >= 0 || c.indexOf(a) >= 0) || trHit_(b.vendorName, nm);
+  }
+  /* هل تكفي الحوالة لربط هذا الطلب تلقائياً حسب الطريقة المختارة؟ يرجع سبب الرفض أو '' */
+  function fits_(b, m, V, c) {
+    if (!m.fromBranch || m.fromBranch !== b.branch) return 'الحوالة من حساب فرع آخر.';
+    const d = String(m.date || '').slice(0, 10), cr = String(b.createdAt || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && /^\d{4}-\d{2}-\d{2}$/.test(cr) && ts_(d) < ts_(cr) - 2 * 864e5) return 'تاريخ الحوالة قبل رفع الطلب بأكثر من يومين.';
+    const ac = accHit_(b, m, V), nm = nameHit_(b, mvName_(m)), df = diff_(m, b);
+    const owner = m.toAccount ? vendorOfAcct_(V || [], String(m.toAccount)) : null;
+    if (owner && owner.key !== b.vendorKey && !ac) return 'حساب المستفيد لمورد آخر.';
+    if (c.mode === 'iban') { if (!ac) return 'الآيبان غير مطابق — يحتاج تأكيدك.'; if (!nm) return 'الاسم غير مطابق — يحتاج تأكيدك.'; if (df >= .005) return 'المبلغ مختلف.'; return ''; }
+    if (!ac && !nm) return 'المستفيد غير مؤكد — يحتاج تأكيدك.';
+    if (c.mode === 'name') return df <= tol_(c, b, V) + .004 ? '' : 'فرق المبلغ أكبر من المسموح.';
+    return df < .005 ? '' : 'المبلغ مختلف.';
+  }
+  function pend_(b) { return b && [ST.NEW, ST.PROC].indexOf(b.status) >= 0; }
+
+  /* ربط حوالة مسجلة بدون طلب بطلبها، تلقائياً، بطريقة المطابقة المختارة في الإعدادات ويتحقق منها الخادم نفسه */
+  G.autoLinkMovement = function (e, mid, rid) {
+    const u = auth_(e, ['officer', 'admin']);
+    const M = rows_('movements'), T = rows_('transfers'), V = rows_('vendors'), c = cfg_();
+    const m = M.find(function (x) { return x.id === String(mid || ''); }), b = T.find(function (x) { return x.id === String(rid || ''); });
+    if (!m || !b) throw new Error('الحوالة أو الطلب غير موجود.');
+    if (m.requestId) throw new Error('الحوالة مرتبطة مسبقاً.');
+    if ((m.side || 'out') === 'in' || m.toBranch || m.kind === BILL_KIND) throw new Error('هذه الحوالة ليست سداداً لمورد.');
+    if (!pend_(b)) throw new Error('الطلب ليس بانتظار التحويل.');
+    if (noList_(m).indexOf(b.id) >= 0) throw new Error('رُفض هذا الربط سابقاً.');
+    const why = fits_(b, m, V, c); if (why) throw new Error(why);
+    const twins = T.filter(function (x) { return x.id !== b.id && pend_(x) && noList_(m).indexOf(x.id) < 0 && !fits_(x, m, V, c); });
+    if (twins.length) throw new Error('أكثر من طلب يطابق الحوالة — يحتاج تأكيدك.');
+    const r = linkMovement(e, mid, rid, true);
+    withLock_(function () {
+      const t = rows_('transfers').find(function (x) { return x.id === b.id; });
+      if (t) { t.autoLink = now_(); t.autoBy = u.username; write_('transfers', t, t._r); }
+    });
+    return Object.assign({}, r, { auto: true, mode: c.mode });
+  };
+  API_FNS.autoLinkMovement = 1;
+
+  /* «ليس هو»: لا يُقترح هذا الطلب لهذه الحوالة مرة أخرى */
+  G.mvNotThis = function (e, mid, rid) {
+    const u = auth_(e, ['officer', 'admin']);
+    return withLock_(function () {
+      const m = rows_('movements').find(function (x) { return x.id === String(mid || ''); });
+      if (!m) throw new Error('الحوالة غير موجودة.');
+      const l = noList_(m); rid = String(rid || '');
+      if (rid && l.indexOf(rid) < 0) { l.push(rid); m.noAuto = l.slice(-20).join(','); write_('movements', m, m._r); }
+      log_(u, rid, 'ليس هو', m.id + ' لا تُربط بـ ' + rid);
+      return { ok: true };
+    });
+  };
+  API_FNS.mvNotThis = 1;
+
+  /* ما سجّله السحب التلقائي من المجلد يُعلَّم كربط تلقائي */
+  const ar0 = G.applyReceipts;
+  G.applyReceipts = function (e, n) {
+    const res = ar0.apply(this, arguments);
+    try {
+      const auto = {}; (n || []).forEach(function (it) { if (it && it.auto) auto[it.i] = 1; });
+      const ids = (res || []).filter(function (x) { return x && x.ok && x.requestId && auto[x.i]; }).map(function (x) { return x.requestId; });
+      if (ids.length) {
+        const u = auth_(e);
+        withLock_(function () {
+          rows_('transfers').forEach(function (t) { if (ids.indexOf(t.id) >= 0 && !t.autoLink) { t.autoLink = now_(); t.autoBy = u.username; write_('transfers', t, t._r); } });
+        });
+      }
+    } catch (x) {}
+    return res;
+  };
+
+  /* فك الربط: لا يعود الربط التلقائي لنفس الطلب */
+  const ul0 = G.unlinkReceipt;
+  G.unlinkReceipt = function (e, id) {
+    const t0 = rows_('transfers').find(function (x) { return x.id === id; });
+    const mids = t0 ? rows_('movements').filter(function (m) { return m.requestId === id || (t0.movementId && m.id === t0.movementId); }).map(function (m) { return m.id; }) : [];
+    const res = ul0.apply(this, arguments);
+    try {
+      withLock_(function () {
+        rows_('movements').forEach(function (m) {
+          if (mids.indexOf(m.id) < 0) return;
+          const l = noList_(m); if (l.indexOf(id) < 0) { l.push(id); m.noAuto = l.slice(-20).join(','); write_('movements', m, m._r); }
+        });
+        const t = rows_('transfers').find(function (x) { return x.id === id; });
+        if (t && t.autoLink) { t.autoLink = ''; t.autoBy = ''; write_('transfers', t, t._r); }
+      });
+    } catch (x) {}
+    return res;
+  };
+})();
