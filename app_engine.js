@@ -491,6 +491,7 @@ function aiAct_(u, D, a) {
   if (t === 'submit') return aiDraft_(u, D, a);
   if (t === 'addUser') return aiDraftUser_(u, a);
   if (t === 'confirm') {
+    if (settings_().requireConfirm === false) return { type: 'note', say: 'تأكيد الاستلام موقوف في الإعدادات، والطلب يُغلق تلقائياً عند التحويل.' };
     if (CREATORS.indexOf(u.role) < 0 || (u._p && !u._p.conf)) return { type: 'note', say: 'تأكيد الاستلام غير متاح لصلاحيتك.' };
     const ids = (Array.isArray(a.ids) ? a.ids : []).map(String).slice(0, 60), ven = String(a.vendor || '').trim().slice(0, 80), out = [];
     D.T.forEach(function (x) {
@@ -3136,6 +3137,35 @@ API_FNS.aiBalancesFromText = 1;
     }
     return cn0.apply(this, arguments);
   };
+  /* إلغاء عدة طلبات بضغطة واحدة: نفس شروط الإلغاء لكل طلب، وسبب واحد للكل، وترتيب الانتظار يُعاد مرة واحدة في النهاية */
+  G.cancelTransfers = function (e, ids, reason) {
+    const u = auth_(e, CREATORS);
+    const why = String(reason || '').trim();
+    if (why.length < 3) throw new Error('اكتب سبب الإلغاء.');
+    ids = (Array.isArray(ids) ? ids : []).map(String).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    if (!ids.length) throw new Error('حدد الطلبات أولاً.');
+    if (ids.length > 500) throw new Error('الحد الأعلى 500 طلب في المرة الواحدة.');
+    const done = [], fail = [], brs = {};
+    ids.forEach(function (id) {
+      try {
+        const t = findT_(id);
+        if (t.status === ST.WAIT) {
+          canAct_(u, t);
+          withLock_(function () {
+            const x = findT_(id);
+            if (x.status !== ST.WAIT) throw new Error('تغيّرت حالة الطلب، حدّث الصفحة.');
+            x.status = ST.CANC; x.returnReason = why; x.balTop = ''; x.balHold = ''; x.updatedAt = now_();
+            write_('transfers', x, x._r); log_(u, x.id, 'إلغاء الطلب', why, x.branch);
+          });
+          brs[t.branch] = 1;
+        } else G.cancelTransfer(e, id, why);
+        done.push(id);
+      } catch (er) { fail.push({ id: id, msg: String(er && er.message || er) }); }
+    });
+    const bl = Object.keys(brs); if (bl.length) { try { promote_(u, bl); } catch (x) {} }
+    return { done: done.length, ids: done, fail: fail };
+  };
+  API_FNS.cancelTransfers = 1;
   /* تحويل حصل فعلاً لطلب منتظر: يُسجَّل ولا يُرفض، ويُعتمد تلقائياً */
   function unwait_(u, ids, why) {
     ids = ids.filter(Boolean); if (!ids.length) return;
@@ -3478,7 +3508,9 @@ API_FNS.aiBalancesFromText = 1;
     add('movements', [['noAuto', 'لا يُربط تلقائياً بـ']]);
   } catch (x) {}
   const TR = { 'ب': 'b', 'ت': 't', 'ث': 't', 'ج': 'j', 'ح': 'h', 'خ': 'k', 'د': 'd', 'ذ': 'd', 'ر': 'r', 'ز': 'z', 'س': 's', 'ش': 's', 'ص': 's', 'ض': 'd', 'ط': 't', 'ظ': 'z', 'غ': 'j', 'ف': 'f', 'ق': 'k', 'ك': 'k', 'ل': 'l', 'م': 'm', 'ن': 'n', 'ه': 'h', 'ة': '' };
+  const EN_STOP_ = /(establishments?|estab[a-z]{0,2}shment|est\.?(?=\s)|compan(y|ies)|comfany|co\.?(?=\s|$)|corporation|corp|trading|trad(?=\s|$)|commercial|commer[a-z]*|contracting|contract(?=\s|$)|limited|ltd|llc|group|for(?=\s|$)|and(?=\s|$)|the(?=\s|$))/gi;
   function sk_(s) {
+    s = String(s || ''); if (!/[\u0600-\u06FF]/.test(s)) s = s.replace(EN_STOP_, ' ').replace(/\s+/g, ' ').trim();
     let k = '', t = nameKey_(s);
     try { t = coreName_(s) || t; } catch (x) {}
     for (const ch of t) { if (TR[ch]) k += TR[ch]; else if (/[a-z]/.test(ch)) k += ch; }

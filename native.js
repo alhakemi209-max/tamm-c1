@@ -1626,7 +1626,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       row('حد مبلغ يحتاج اعتماد المدير المالي', 'الطلبات من هذا المبلغ فأكثر تنتظر الاعتماد قبل أن يحوّلها المسؤول.', sw('pcAp', a.on), '<div class="pro-in"><input class="field num" id="pcApM" type="number" min="0" step="1000" value="' + (a.min || 0) + '"><span>ر.س فأكثر</span><label class="pro-chk"><input type="checkbox" id="pcApN"' + (a.newAcct ? ' checked' : '') + '> ويشمل المورد الجديد</label></div>') +
       row('الفاتورة إلزامية', 'الطلب من هذا المبلغ فأكثر بدون صورة فاتورة يُعاد للفرع تلقائياً لإرفاقها.', sw('pcIv', p.invReq.on), '<div class="pro-in"><input class="field num" id="pcIvM" type="number" min="0" step="1000" value="' + p.invReq.min + '"><span>ر.س فأكثر</span></div>') +
       row('إقفال الشهر', 'بعد الإقفال لا يمكن تسجيل أو تعديل تحويلات بتاريخ هذا الشهر أو ما قبله.', '', '<div class="pro-in"><input class="field num" id="pcCm" type="month" value="' + e2(p.closeMonth) + '" max="' + d0().slice(0, 7) + '"><span>' + (p.closeMonth ? 'مقفل حتى نهاية ' + e2(p.closeMonth) : 'لا يوجد شهر مقفل') + '</span>' + (p.closeMonth ? '<button class="btn ghost sm" id="pcCmX" type="button">إعادة فتح</button>' : '') + '</div>') +
-      row('تذكير تأكيد الاستلام', 'يذكّر الفرع إذا لم يؤكد استلام الإيصال، ثم يُبلَّغ مدير الفرع والمسؤول عند التأخر أكثر.', sw('pcRm', p.remind.on), '<div class="pro-in"><span>تذكير بعد</span><input class="field num" id="pcRmD" type="number" min="1" max="30" value="' + p.remind.days + '"><span>يوم · تصعيد بعد</span><input class="field num" id="pcRmE" type="number" min="2" max="60" value="' + p.remind.esc + '"><span>يوم</span></div>') +
+      row('تذكير تأكيد الاستلام', (S.settings && S.settings.requireConfirm === false ? 'لا يعمل الآن: «تأكيد محاسب الفرع لاستلام الإيصال» موقوف في الإعدادات العامة، والطلب يُغلق عند التحويل.' : 'يذكّر الفرع إذا لم يؤكد استلام الإيصال، ثم يُبلَّغ مدير الفرع والمسؤول عند التأخر أكثر.'), sw('pcRm', p.remind.on), '<div class="pro-in"><span>تذكير بعد</span><input class="field num" id="pcRmD" type="number" min="1" max="30" value="' + p.remind.days + '"><span>يوم · تصعيد بعد</span><input class="field num" id="pcRmE" type="number" min="2" max="60" value="' + p.remind.esc + '"><span>يوم</span></div>') +
       row('القفل التلقائي', 'يخرج المستخدم تلقائياً إذا ترك النظام مفتوحاً بدون استخدام.', sw('pcId', p.idle.on), '<div class="pro-in"><span>بعد</span><input class="field num" id="pcIdM" type="number" min="3" max="240" value="' + p.idle.min + '"><span>دقيقة</span></div>') +
       row('اعتماد مباشر للإيصالات بدون طلب', 'الإيصال المسحوب من مجلدات الكمبيوتر وليس له طلب مرفوع يُسجَّل مباشرة في حوالات فرعه. عند إيقافه ينتظر تعميد مسؤول التحويلات في «مطابقة الإيصالات».', sw('pcRd', !!p.rcDirect), '') +
       row('شريط «خصومات لم تُنزَّل» أعلى الطلبات', 'عند إيقافه يبقى تذكير الخصومات متاحاً من زر «٪» في شريط الطلبات.', sw('pcBd', !!(p.bars && p.bars.disc)), '') +
@@ -2369,6 +2369,8 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   function remindTick() {
     try {
       var p = PRO().remind; if (!S.user || !p || !p.on || !S.data || !window.ntfAdd) return;
+      /* تأكيد الاستلام موقوف من الإعدادات: لا تذكير ولا تصعيد */
+      if (S.settings && S.settings.requireConfirm === false) return;
       var r = R(), st = ST(), now = Date.now(), lim = r === 'branch' ? p.days : (r === 'brmgr' || isOff()) ? p.esc : 0;
       if (!lim) return;
       var list = S.data.filter(function (t) { return t.status === st.PAID && t.rcOk !== false && !t.shareOnly && t.paidAt && (now - ts(t.paidAt)) / 864e5 >= lim; });
@@ -2479,19 +2481,23 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       /* الحوالة تُربط بطلب الفرع الذي حُوّلت من حسابه فقط */
       if (m.fromBranch && m.fromBranch !== t.branch && !(t.alloc || []).some(function (x) { return x.branch === m.fromBranch; })) return;
       const p = coreName(t.vendorName);
-      const hit = !!(p.length >= 4 && cn.length >= 4 && (p.includes(cn) || cn.includes(p)) || nv && nv.key && nv.key === t.vendorKey || nm && window.rcSkHit && rcSkHit(t.vendorName, nm));
+      /* نفس قواعد المطابقة في كل الشاشات: الفرع شرط، والاسم أو الحساب حسب طريقة المطابقة في الإعدادات */
+      if (!m.fromBranch) return;
+      const mode = (window.rcMatchCfg ? rcMatchCfg().mode : 'amt');
+      const nmHit = !!(p.length >= 4 && cn.length >= 4 && (p.includes(cn) || cn.includes(p)) || nv && nv.key && nv.key === t.vendorKey || nm && window.rcSkHit && rcSkHit(t.vendorName, nm));
+      let acHit = false; try { acHit = !!(m.toAccount && t.iban && acctEq(acctOf(t.iban), m.toAccount)); } catch (e) {}
+      const hit = mode === 'iban' ? (nmHit && acHit) : (nmHit || acHit);
       if (hit) out.push({ t, strong: true });
-      else if (cn.length < 4 && (!m.fromBranch || m.fromBranch === t.branch)) out.push({ t, strong: false });
-      else if (m.fromBranch && m.fromBranch === t.branch) out.push({ t, strong: false, loose: true });
+      else if (nmHit || acHit || (cn.length < 4 && !m.toAccount)) out.push({ t, strong: false });
     });
-    const st = out.filter(c => c.strong), wk = out.filter(c => !c.loose);
-    /* بنفس المبلغ والفرع فقط والاسم لا يطابق: يُقترح عند الربط اليدوي ولا يُربط جماعياً */
-    return st.length ? st : wk.length ? wk : out.length === 1 ? out : [];
+    const st = out.filter(c => c.strong), wk = out.filter(c => !c.strong);
+    /* اسم مقروء مختلف = مستفيد آخر: لا يُقترح. والمبلغ وحده لا يُقترح إلا لطلب واحد واسم غير مقروء */
+    return st.length ? st : wk.length === 1 ? wk : [];
   }
   function autoList(list) {
     const used = new Set(), res = [];
     list.filter(linkable).forEach(m => {
-      const c = mvCands(m).filter(x => !used.has(x.t.id) && !x.loose);
+      const c = mvCands(m).filter(x => !used.has(x.t.id) && x.strong);
       if (c.length === 1) { used.add(c[0].t.id); res.push({ m, c: c[0] }); }
     });
     return res;
@@ -5643,9 +5649,12 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function noteName(p) { try { return notesNm(noteTxt(p)); } catch (e) { return ''; } }
   function noteAcct(p) { var m = String(noteTxt(p)).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).match(/\d{10,24}/); return m ? m[0] : ''; }
   /* تطابق الاسم بين العربية والإنجليزية (نجوم المواسم ↔ nujum almawasim) */
+  /* الكلمات العامة في الأسماء الإنجليزية لا تدخل في المقارنة (ولو كانت ملتصقة أو بأخطاء إملائية) */
+  var EN_STOP = /(establishments?|estab[a-z]{0,2}shment|est\.?(?=\s)|compan(y|ies)|comfany|co\.?(?=\s|$)|corporation|corp|trading|trad(?=\s|$)|commercial|commer[a-z]*|contracting|contract(?=\s|$)|limited|ltd|llc|group|for(?=\s|$)|and(?=\s|$)|the(?=\s|$))/gi;
+  function enCore(s) { s = String(s || ''); return /[\u0600-\u06FF]/.test(s) ? s : s.replace(EN_STOP, ' ').replace(/\s+/g, ' ').trim(); }
   function skHit(a, b) {
     try {
-      var x = skel(coreName(a)), y = skel(coreName(b));
+      var x = skel(coreName(enCore(a))), y = skel(coreName(enCore(b)));
       if (x.length >= 5 && y.length >= 5 && (x.indexOf(y) >= 0 || y.indexOf(x) >= 0)) return true;
       /* التاء المربوطة تُكتب h أو t أو تُحذف في الأسماء الإنجليزية */
       x = x.replace(/[ht]/g, ''); y = y.replace(/[ht]/g, '');
@@ -5678,17 +5687,18 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
           var ra = q.toAccount || q.toIban, ci = normIban(c.iban || ''), diff = false;
           if (ra && ci) diff = !(q.toIban && q.toIban === ci) && !acctEq(acctOf(ci), q.toAccount || acctOf(q.toIban));
           if (rv && rv.key && rv.key !== c.vendorKey) diff = true;
-          if (diff) { add.push({ t: c, s: 4, why: ['المبلغ', 'الفرع', 'حساب المستفيد مختلف — تأكد'], weak: true, diff: true }); return; }
+          /* حساب مختلف = مستفيد مختلف: لا يُقترح */
+          if (diff) return;
           var nm = t.toName && skHit(c.vendorName, t.toName);
-          add.push({ t: c, s: nm ? 10 : 6, why: nm ? ['الاسم', 'المبلغ', 'الفرع'] : ['المبلغ', 'الفرع', 'تأكد من المستفيد'], weak: !nm });
+          /* اسم مقروء ولا يطابق = مستفيد آخر: لا يُقترح. المبلغ وحده يُقترح للمراجعة فقط إذا كان الاسم غير مقروء ولا حساب في الإيصال */
+          if (!nm && (t.toName || ra)) return;
+          add.push({ t: c, s: nm ? 10 : 6, why: nm ? ['الاسم', 'المبلغ', 'الفرع'] : ['المبلغ', 'الفرع', 'الاسم في الإيصال غير مقروء — تأكد'], weak: !nm });
         });
         if (add.length) {
-          /* المختلف في الحساب لا يُقترح إذا وُجد غيره، ولا يُترك الإيصال يُسجَّل بلا طلب وفي الفرع طلب بنفس مبلغه */
-          if (add.some(function (c) { return !c.diff; })) add = add.filter(function (c) { return !c.diff; });
           var strong = add.filter(function (c) { return !c.weak; });
           /* أكثر من طلب بنفس المبلغ ولا اسم يميّزها: تبقى للمراجعة */
-          if (!strong.length && add.length > 1) add.forEach(function (c) { c.s = Math.min(c.s, 5); });
-          r.cands = r.cands.concat(strong.length ? strong : add).sort(function (a, b) { return b.s - a.s; });
+          if (!strong.length && add.length > 1) add = [];
+          if (strong.length || add.length) r.cands = r.cands.concat(strong.length ? strong : add).sort(function (a, b) { return b.s - a.s; });
         }
       } catch (e) {}
       return r;
@@ -5831,7 +5841,10 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       var no = noL(m), cs = T.filter(function (t) { return t.branch === m.fromBranch && near(m, t, c) && !early(m, t) && no.indexOf(t.id) < 0; });
       if (!cs.length) return;
       var st = cs.filter(function (t) { return idHit(m, t, c); });
-      out.push({ m: m, strong: st, cands: st.length ? st : cs });
+      /* لا يُقترح طلب بالمبلغ وحده: لازم الاسم أو الحساب يطابق (الفرع شرط دائماً) */
+      var who = st.length ? st : cs.filter(function (t) { return accHit(m, t) || nameHit(m, t); });
+      if (!who.length) return;
+      out.push({ m: m, strong: st, cands: who });
     });
     /* الطلب الواحد لا يُربط تلقائياً بحوالتين */
     var cnt = {}; out.forEach(function (x) { if (x.strong.length === 1) cnt[x.strong[0].id] = (cnt[x.strong[0].id] || 0) + 1; });
@@ -5975,4 +5988,90 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   var tries = 0, iv = setInterval(function () { var ok = hookViews(); if (ok || ++tries > 120) clearInterval(iv); }, 500);
   hookViews();
   setInterval(function () { if (on() && !document.hidden) run(true); }, 180000);
+})();
+
+/* ===== إلغاء عدة طلبات بضغطة واحدة: تحديد، تحديد الكل، «إلغاء المحدد» بسبب واحد ===== */
+(function () {
+  'use strict';
+  function st() { try { return ST(); } catch (e) { return {}; } }
+  function me() { try { return (S.user && S.user.username) || ''; } catch (e) { return ''; } }
+  function brsOf() {
+    var l = []; try { l = myBrs(); } catch (e) {}
+    if (!l || !l.length) l = String((S.user && S.user.branch) || '').split(/[|،,]/);
+    return l.map(function (x) { return String(x).trim(); }).filter(String);
+  }
+  /* نفس من يقدر يلغي الطلب الواحد: صاحب الطلب، أو محاسب فرعه، أو مدير النظام */
+  function canCancel(t) {
+    var n = st();
+    if (!t || t.shareOnly || [n.NEW, n.RET, n.APPR, n.WAIT].indexOf(t.status) < 0) return false;
+    try { if (!canCreate()) return false; } catch (e) { return false; }
+    var r = ''; try { r = role(); } catch (e) {}
+    if (r === 'admin') return true;
+    if (t.createdBy && t.createdBy === me()) return true;
+    return r === 'branch' && brsOf().indexOf(t.branch) >= 0;
+  }
+  window.canCancelBulk = canCancel;
+  function hookSel() {
+    if (typeof window.selectable !== 'function') return false;
+    if (window.selectable._bc) return true;
+    var s0 = window.selectable;
+    window.selectable = function (t) { return s0.apply(this, arguments) || canCancel(t); };
+    window.selectable._bc = 1;
+    return true;
+  }
+  function openCancel(list) {
+    var tot = list.reduce(function (s, t) { return s + netOf(t); }, 0), n = list.length;
+    var word = n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? n + ' طلبات' : n + ' طلباً';
+    openModal('<div class="sh-head"><div><h3>إلغاء ' + word + '</h3><div class="m">الإجمالي <span class="num">' + money(tot) + '</span> ر.س</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body"><div style="max-height:46vh;overflow:auto">' +
+      list.map(function (t) {
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)"><span style="min-width:0"><b>' + esc(t.vendorName) + '</b><span class="mono" style="display:block;font-size:12px;color:var(--ink-3)">' + esc(t.id) + ' · ' + esc(t.branch) + ' · ' + esc(t.status) + '</span></span><b class="num" style="white-space:nowrap">' + money(netOf(t)) + '</b></div>';
+      }).join('') + '</div>' +
+      '<div style="margin-top:14px"><label class="lbl req" for="bcR">سبب الإلغاء (واحد للكل)</label><textarea class="field" id="bcR" rows="2" maxlength="300" placeholder="مثال: رُفعت بالخطأ"></textarea></div>' +
+      '<div class="acts" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn danger" id="bcGo" type="button">تأكيد إلغاء ' + word + '</button><button class="btn ghost" data-close type="button">تراجع</button></div></div>', true);
+    var go = document.getElementById('bcGo'), rs = document.getElementById('bcR');
+    setTimeout(function () { try { rs.focus(); } catch (e) {} }, 50);
+    go.onclick = async function () {
+      var why = String(rs.value || '').trim();
+      if (why.length < 3) { toast('اكتب سبب الإلغاء.', true); rs.focus(); return; }
+      go.disabled = true; go.textContent = 'جارٍ الإلغاء…';
+      try {
+        var r = await call('cancelTransfers', S.token, list.map(function (t) { return t.id; }), why);
+        closeModal();
+        var msg = 'أُلغي ' + r.done + ' من ' + n + '.';
+        if (r.fail && r.fail.length) msg += ' لم يُلغَ ' + r.fail.length + ': ' + r.fail.slice(0, 3).map(function (f) { return f.id + ' (' + f.msg + ')'; }).join('، ');
+        toast(msg, !!(r.fail && r.fail.length));
+        S.sel.clear(); await loadData(true);
+      } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = 'تأكيد إلغاء ' + word; }
+    };
+  }
+  function hookBar() {
+    if (typeof window.renderSelBar !== 'function') return false;
+    if (window.renderSelBar._bc) return true;
+    var b0 = window.renderSelBar;
+    window.renderSelBar = function () {
+      var out = b0.apply(this, arguments);
+      try {
+        var bar = document.querySelector('#selbar .selbar'); if (!bar) return out;
+        var sel = (S.data || []).filter(function (t) { return S.sel.has(t.id); }), n = st();
+        var can = sel.filter(canCancel);
+        /* زر تأكيد الاستلام يظهر فقط إذا كان في المحدد طلبات محوّلة */
+        var cf = document.getElementById('sbConf');
+        if (cf && (!sel.some(function (t) { return t.status === n.PAID; }) || (S.settings && S.settings.requireConfirm === false))) cf.remove();
+        if (can.length && !document.getElementById('sbCan')) {
+          var btn = document.createElement('button');
+          btn.type = 'button'; btn.className = 'btn danger sm'; btn.id = 'sbCan';
+          btn.textContent = 'إلغاء المحدد (' + can.length + ')';
+          btn.onclick = function () { openCancel(can); };
+          var pdf = document.getElementById('sbPdf');
+          if (pdf) pdf.parentNode.insertBefore(btn, pdf); else bar.appendChild(btn);
+        }
+      } catch (e) {}
+      return out;
+    };
+    window.renderSelBar._bc = 1;
+    return true;
+  }
+  var tries = 0, iv = setInterval(function () { var ok = hookSel() & hookBar(); if (ok || ++tries > 120) clearInterval(iv); }, 500);
+  hookSel(); hookBar();
 })();
