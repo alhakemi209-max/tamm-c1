@@ -4893,7 +4893,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
 
   function can() { try { return ROLES.indexOf(S.user.role) >= 0; } catch (e) { return false; } }
   function brs() { try { return (S.settings.branches || []).filter(function (b) { return b.active; }).map(function (b) { return b.name; }); } catch (e) { return []; } }
-  function mine() { try { return S.user.role === 'branch' ? String(S.user.branch || '').split('|').map(function (x) { return x.trim(); }).filter(function (x) { return brs().indexOf(x) >= 0; }) : brs(); } catch (e) { return []; } }
+  function mine() { try { return S.user.role === 'branch' ? (function () { try { var l = myBrs(); if (l.length) return l; } catch (e) {} return String(S.user.branch || '').split(/[|،,]/); })().map(function (x) { return String(x).trim(); }).filter(function (x) { return brs().indexOf(x) >= 0; }) : brs(); } catch (e) { return []; } }
   function num(v) { var n = Math.round((Number(String(v == null ? '' : v).replace(/,/g, '')) || 0) * 100) / 100; return n > 0 ? n : 0; }
   function opts(list, sel, ph) { return (ph ? '<option value="">' + ph + '</option>' : '') + list.map(function (x) { return '<option' + (x === sel ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
   function state() {
@@ -5182,11 +5182,15 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     window.drawSum = function () { var r = g0.apply(this, arguments); try { gridInfo(); } catch (e) {} return r; };
     return true;
   }
+  /* صاحب الطلب أو محاسب فرعه (ولو له أكثر من فرع) أو مدير النظام */
   function canMine(t) {
     var r = myRole();
     if (r === 'admin') return true;
+    try { if (t.createdBy && S.user && t.createdBy === S.user.username) return true; } catch (e) {}
     if (r !== 'branch') return false;
-    return String(S.user.branch || '').split('|').map(function (x) { return x.trim(); }).indexOf(t.branch) >= 0;
+    var bs = []; try { bs = myBrs(); } catch (e) {}
+    if (!bs.length) bs = String(S.user.branch || '').split(/[|،,]/);
+    return bs.map(function (x) { return String(x).trim(); }).indexOf(t.branch) >= 0;
   }
   function box(sh, html) {
     var d = document.createElement('div'); d.className = 'wt-box'; d.innerHTML = html;
@@ -5215,12 +5219,12 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       (held ? '<br>محفوظ ولا يُعتمد تلقائياً حتى تعيده للترتيب.' : '<br>ترتيبه في الانتظار: <b class="num">' + (pos || '—') + '</b> من ' + q.length + '. يُحوَّل تلقائياً عند توفر الرصيد.') +
       '<div id="wtAsk"></div><div class="acts">' + (off ? '<button class="btn primary sm" id="wtGo" type="button">اعتماد رغم الرصيد</button>' : '') +
       (mine ? '<button class="btn sm' + (off ? ' ghost' : ' primary') + '" id="wtX" type="button">استثناء بأولوية قصوى</button>' + (held ? '<button class="btn ghost sm" id="wtUnh" type="button">إعادته للترتيب</button>' : '<button class="btn ghost sm" id="wtHold" type="button">تأجيل</button>') : '') +
-      (mine && r === 'branch' ? '<button class="btn danger sm" id="wtCn" type="button">إلغاء الطلب</button>' : '') + '</div>');
+      (mine && (typeof canCreate === 'function' ? canCreate() : r === 'branch') ? '<button class="btn danger sm" id="wtCn" type="button">إلغاء الطلب</button>' : '') + '</div>');
     var g = d.querySelector('#wtGo'), x = d.querySelector('#wtX'), h = d.querySelector('#wtHold'), uh = d.querySelector('#wtUnh'), cn = d.querySelector('#wtCn'), ask = d.querySelector('#wtAsk');
     if (g) g.onclick = function () { runAct(g, 'releaseWaiting', [[t.id]], 'اعتُمد الطلب وانتقل للتحويل', t.id); };
     if (h) h.onclick = function () { runAct(h, 'balHold', [t.id, true], 'أُجِّل الطلب', t.id); };
     if (uh) uh.onclick = function () { runAct(uh, 'balHold', [t.id, false], 'أُعيد الطلب للترتيب', t.id); };
-    if (cn) cn.onclick = function () { if (document.getElementById('actForm')) doAction(t, 'cancel'); };
+    if (cn) cn.onclick = function () { if (document.getElementById('actForm')) { doAction(t, 'cancel'); try { document.getElementById('actForm').scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} } };
     if (x) x.onclick = async function () {
       x.disabled = true;
       try {
@@ -5239,7 +5243,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     var host = document.getElementById('gsumI'); if (!host || myRole() !== 'branch') return;
     try { if (S.user.perms && Number(S.user.perms.over) === 1) return; } catch (e) {}
     var old = document.getElementById('wtGs'); if (old) old.remove();
-    var b = S.gridBranch || (S.user && String(S.user.branch || '').split('|')[0]) || '';
+    var b = S.gridBranch || (function () { try { return myBrs()[0]; } catch (e) { return ''; } })() || (S.user && String(S.user.branch || '').split(/[|،,]/)[0].trim()) || '';
     if (balOf(b) === null) return;
     var now = new Date().toISOString(), fresh = (S.grid || []).filter(rowFilled).map(function (r, i) {
       var inf = {}; try { inf = rowInfo(r) || {}; } catch (e) {}
