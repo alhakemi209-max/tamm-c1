@@ -8,9 +8,36 @@ function numSet_(e) {
   if (!_numSets[e]) { const o = {}; SCHEMA[e].num.forEach(function (f) { o[f] = 1; }); _numSets[e] = o; }
   return _numSets[e];
 }
-const _rowMemo = new WeakMap();
+const _rowMemo = new WeakMap(), _copiers = {};
+/* نسخة مستقلة من الصف بسرعة (دالة نسخ مبنية لكل جدول، أسرع بكثير من النسخ العام مع عشرات الآلاف من الصفوف) */
+function rowCopy_(e) {
+  if (_copiers[e]) return _copiers[e];
+  let f = null;
+  if (e !== 'users') {
+    try {
+      const keys = ['_r'].concat(SCHEMA[e].cols.map(function (c) { return c[0]; })).filter(function (k, i, a) { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && a.indexOf(k) === i; });
+      if (keys.length === SCHEMA[e].cols.length + 1) f = new Function('t', 'return {' + keys.map(function (k) { return k + ':t.' + k; }).join(',') + '}');
+    } catch (x) { f = null; }
+  }
+  return (_copiers[e] = f || function (t) { return Object.assign({}, t); });
+}
+function rowTpl_(e, rec) {
+  const cols = SCHEMA[e].cols, nums = numSet_(e), nc = cols.length;
+  let tpl = _rowMemo.get(rec);
+  if (!tpl) {
+    const r = rec.r; tpl = { _r: rec.id };
+    for (let u = 0; u < nc; u++) {
+      const f = cols[u][0], l = r[f];
+      tpl[f] = nums[f] ? Number(l) || 0 : l == null ? '' : String(l);
+    }
+    if (e === 'users' && tpl.role === 'brmgr' && tpl.canUpload === 'نعم') { tpl._role = 'brmgr'; tpl.role = 'branch'; }
+    if (e === 'users' && tpl.role === 'gm') { tpl._role = 'gm'; tpl.role = 'cfo'; }
+    _rowMemo.set(rec, tpl);
+  }
+  return tpl;
+}
 function rows_(e) {
-  const cols = SCHEMA[e].cols, nums = numSet_(e), list = TAMM.list('t_' + e), out = [], first = cols[0][0], nc = cols.length;
+  const cols = SCHEMA[e].cols, nums = numSet_(e), list = TAMM.list('t_' + e), out = [], first = cols[0][0], nc = cols.length, cp = rowCopy_(e);
   for (let a = 0; a < list.length; a++) {
     const rec = list[a];
     /* تحويل السجل يُحفظ مرة واحدة ما دام السجل لم يتغير، ويُسلَّم للمنادي نسخة مستقلة يعدّل فيها بحرية */
@@ -27,7 +54,7 @@ function rows_(e) {
       if (e === 'users' && tpl.role === 'gm') { tpl._role = 'gm'; tpl.role = 'cfo'; }
       _rowMemo.set(rec, tpl);
     }
-    tpl[first] !== '' && out.push(Object.assign({}, tpl));
+    tpl[first] !== '' && out.push(cp(tpl));
   }
   return out;
 }
@@ -3377,6 +3404,7 @@ API_FNS.aiBalancesFromText = 1;
   }
   G.seeWait_ = seeWait_;
   let hide = null;
+  G.waitHide_ = function () { return hide; };
   const ro0 = G.rows_;
   G.rows_ = function (tb) {
     const r = ro0.apply(this, arguments);
@@ -3551,8 +3579,8 @@ API_FNS.aiBalancesFromText = 1;
     return a.length >= 4 && c.length >= 4 && (a.indexOf(c) >= 0 || c.indexOf(a) >= 0) || trHit_(b.vendorName, nm);
   }
   /* هل تكفي الحوالة لربط هذا الطلب تلقائياً حسب الطريقة المختارة؟ يرجع سبب الرفض أو '' */
-  function fits_(b, m, V, c) {
-    if (!m.fromBranch || m.fromBranch !== b.branch) return 'الحوالة من حساب فرع آخر.';
+  function fits_(b, m, V, c, o) {
+    if (!(o && o.anyBranch) && (!m.fromBranch || m.fromBranch !== b.branch)) return 'الحوالة من حساب فرع آخر.';
     const d = String(m.date || '').slice(0, 10), cr = String(b.createdAt || '').slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(d) && /^\d{4}-\d{2}-\d{2}$/.test(cr) && ts_(d) < ts_(cr) - 2 * 864e5) return 'تاريخ الحوالة قبل رفع الطلب بأكثر من يومين.';
     const ac = accHit_(b, m, V), nm = nameHit_(b, mvName_(m)), df = diff_(m, b);
@@ -3564,6 +3592,7 @@ API_FNS.aiBalancesFromText = 1;
     return df < .005 ? '' : 'المبلغ مختلف.';
   }
   function pend_(b) { return b && [ST.NEW, ST.PROC].indexOf(b.status) >= 0; }
+  G.al_ = { fits_: fits_, pend_: pend_, noList_: noList_, cfg_: cfg_, mvName_: mvName_, nameHit_: nameHit_, accHit_: accHit_, diff_: diff_ };
 
   /* ربط حوالة مسجلة بدون طلب بطلبها، تلقائياً، بطريقة المطابقة المختارة في الإعدادات ويتحقق منها الخادم نفسه */
   G.autoLinkMovement = function (e, mid, rid) {
@@ -3636,4 +3665,373 @@ API_FNS.aiBalancesFromText = 1;
     } catch (x) {}
     return res;
   };
+})();
+/* ===== حماية الكيانات: لا يُجهَّز كيان إلا إذا كان مسجّلاً من الشركة الرئيسية، واسمه يُحفظ في الدليل ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  function be_() { return TAMM && TAMM.backend && typeof TAMM.backend.dirGet === 'function' ? TAMM.backend : null; }
+  /* إنشاء كيان: يُسجَّل اسمه في الدليل فوراً حتى يظهر باسمه في كل الأجهزة ويُقبل كوده */
+  if (typeof G.entCreate === 'function' && !G.entCreate._eg) {
+    const c0 = G.entCreate;
+    G.entCreate = function () {
+      const r = c0.apply(this, arguments), b = be_();
+      if (r && r.id && b) return Promise.resolve(b.dirPut([], [], r.id, r.name)).then(function () { return r; }, function () { return r; });
+      return r;
+    };
+    G.entCreate._eg = 1;
+  }
+  /* الكيانات المنشأة قبل هذا التحديث: تُسجَّل عند فتح الشركة الرئيسية بحساب مدير النظام */
+  G.entRegSync = function (e) {
+    auth_(e, ['admin']);
+    const b = be_(); if (!b || TAMM.ent) return { n: 0 };
+    const L = entList_();
+    return Promise.resolve(b.dirGet()).then(function (d) {
+      const miss = L.filter(function (x) { return x && x.id && !d['n_' + x.id]; });
+      return Promise.all(miss.map(function (x) { return b.dirPut([], [], x.id, x.name); })).then(function () { return { n: miss.length }; });
+    });
+  };
+  API_FNS.entRegSync = 1;
+  /* أول تشغيل لكيان: يُرفض إذا كان الكود غير مسجّل */
+  if (typeof G.setupAdmin === 'function' && !G.setupAdmin._eg) {
+    const s0 = G.setupAdmin;
+    G.setupAdmin = function () {
+      const a = arguments, self = this, b = be_();
+      if (!TAMM.ent || !b) return s0.apply(self, a);
+      return Promise.resolve(b.dirGet()).then(function (d) {
+        if (!d['n_' + TAMM.ent]) throw new Error('هذا الكود لا يتبع أي شركة مسجّلة. تأكد من الكود من مدير النظام.');
+        return s0.apply(self, a);
+      }, function () { throw new Error('تعذّر التأكد من الكود. تحقق من الإنترنت ثم حاول مرة ثانية.'); });
+    };
+    G.setupAdmin._eg = 1;
+  }
+})();
+/* ===== الجاري بين الفروع: طلب فرع حُوِّل من حساب فرع آخر، وإرجاع المبلغ بتحويل رصيد بين الفرعين ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  try {
+    const add = function (t, list) { const c = SCHEMA[t].cols; list.forEach(function (x) { if (!c.some(function (y) { return y[0] === x[0]; })) c.push(x); }); };
+    add('transfers', [['xbFrom', 'حُوِّل من حساب فرع']]);
+    add('movements', [['xbSettle', 'إرجاع تحويلات بالخطأ'], ['xbAuto', 'رُبط بطلب فرع آخر تلقائياً']]);
+  } catch (x) {}
+  const ALL_ROLES = ['admin', 'officer', 'accmgr', 'cfo', 'viewer'];
+  const nrm_ = function (s) { return String(s || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' '); };
+  const RX_ = /(خطا|بالغلط|غلط|مقابل\s*(ال)?(تحويلات|حوالات))/;
+  const day_ = function (s) { return String(s || '').slice(0, 10); };
+  const wide_ = function (u) { return !scoped_(u) && ALL_ROLES.indexOf(u.role) >= 0; };
+
+  /* تحويل رصيد بين فرعين يُحتسب إرجاعاً: بيانه «مقابل تحويلات بالخطأ» أو احتسبه مسؤول التحويلات يدوياً */
+  function isSettle_(m) {
+    if (!m || !m.toBranch || !m.fromBranch || m.toBranch === m.fromBranch) return false;
+    if (m.xbSettle === '0') return false;
+    if (m.xbSettle === '1') return true;
+    return RX_.test(nrm_((m.bankNotes || '') + ' ' + (m.details || '')));
+  }
+  /* الحوالات المرتبطة بطلب فرع غير فرع الحساب المحوَّل منه */
+  function ledger_() {
+    const RO = G.rowsRO_ || rows_, T = RO('transfers'), M = RO('movements'), tm = {};
+    T.forEach(function (t) { tm[t.id] = t; });
+    const P = {}, pair = function (a, b) { const k = a + '\u0001' + b; return P[k] || (P[k] = { debtor: a, creditor: b, debts: [], sets: [] }); };
+    M.forEach(function (m) {
+      if (m.toBranch) {
+        if (isSettle_(m)) pair(m.fromBranch, m.toBranch).sets.push({ id: m.id, amount: r2_(Number(m.amount) || 0), date: day_(m.date), at: m.createdAt || '', notes: String(m.bankNotes || m.details || '').slice(0, 120), manual: m.xbSettle === '1' });
+        return;
+      }
+      if (!m.requestId || !m.fromBranch || (m.side || 'out') === 'in') return;
+      const b = tm[m.requestId];
+      if (!b || !b.branch || b.branch === m.fromBranch || b.claimTo) return;
+      pair(b.branch, m.fromBranch).debts.push({ mid: m.id, rid: b.id, amount: r2_(Number(m.amount) || Number(b.paidAmount) || 0), date: day_(m.date || b.transferDate), at: m.createdAt || '', vendor: b.vendorName, by: b.createdBy, auto: m.xbAuto === '1' });
+    });
+    const srt = function (a, b) { return (a.date + a.at).localeCompare(b.date + b.at); };
+    Object.keys(P).forEach(function (k) {
+      const p = P[k]; p.debts.sort(srt); p.sets.sort(srt);
+      p.total = r2_(p.debts.reduce(function (s, d) { return s + d.amount; }, 0));
+      p.back = r2_(p.sets.reduce(function (s, x) { return s + x.amount; }, 0));
+      let pool = p.back;
+      p.debts.forEach(function (d) {
+        const r = Math.min(pool, d.amount); d.back = r2_(r); pool = r2_(pool - r); d.left = r2_(d.amount - d.back);
+        d.st = d.back < .005 ? 'none' : d.left < .005 ? 'done' : 'part';
+      });
+      p.left = r2_(p.total - p.back); /* سالب = أُرجع أكثر من المستحق */
+    });
+    return P;
+  }
+  G.xbLedger_ = ledger_;
+  function byReq_(P) { const o = {}; Object.keys(P).forEach(function (k) { const p = P[k]; p.debts.forEach(function (d) { o[d.rid] = { d: d, p: p }; }); }); return o; }
+  function byMv_(P) { const o = {}; Object.keys(P).forEach(function (k) { const p = P[k]; p.debts.forEach(function (d) { o[d.mid] = { d: d, p: p }; }); }); return o; }
+
+  /* الجاري بين الفروع لمن يحق له: كل الفروع للإدارة ومسؤول التحويلات، وفروعه فقط لمحاسب ومدير الفرع */
+  G.xbLedger = function (e) {
+    const u = auth_(e);
+    if (own_(u)) return { pairs: [], mine: [], wide: false };
+    const P = ledger_(), um = usersMap_(), w = wide_(u), mine = w ? [] : ubr_(u);
+    const pairs = Object.keys(P).map(function (k) { return P[k]; }).filter(function (p) { return w || mine.indexOf(p.debtor) >= 0 || mine.indexOf(p.creditor) >= 0; })
+      .map(function (p) {
+        return {
+          debtor: p.debtor, creditor: p.creditor, total: p.total, back: p.back, left: p.left,
+          debts: p.debts.map(function (d) { return { mid: d.mid, rid: d.rid, amount: d.amount, date: d.date, vendor: d.vendor, byName: shownName_(um, d.by, u), back: d.back, left: d.left, st: d.st, auto: d.auto }; }),
+          sets: p.sets.map(function (x) { return { id: x.id, amount: x.amount, date: x.date, notes: x.notes, manual: x.manual }; })
+        };
+      });
+    return { pairs: pairs, mine: mine, wide: w };
+  };
+  API_FNS.xbLedger = 1;
+
+  /* تحويلات الرصيد بين فرعين لم تُحتسب إرجاعاً بعد (لمسؤول التحويلات) */
+  G.xbCandidates = function (e, a, b) {
+    auth_(e, ['officer', 'admin']);
+    a = String(a || ''); b = String(b || '');
+    return rows_('movements').filter(function (m) {
+      return m.toBranch && m.fromBranch && !isSettle_(m) && (m.fromBranch === a && m.toBranch === b || m.fromBranch === b && m.toBranch === a);
+    }).sort(function (x, y) { return String(y.date).localeCompare(String(x.date)); }).slice(0, 40)
+      .map(function (m) { return { id: m.id, from: m.fromBranch, to: m.toBranch, amount: r2_(Number(m.amount) || 0), date: day_(m.date), notes: String(m.bankNotes || m.details || '').slice(0, 120) }; });
+  };
+  API_FNS.xbCandidates = 1;
+  G.xbSettleMark = function (e, mid, on) {
+    const u = auth_(e, ['officer', 'admin']);
+    return withLock_(function () {
+      const m = rows_('movements').find(function (x) { return x.id === String(mid || ''); });
+      if (!m) throw new Error('الحوالة غير موجودة.');
+      if (!m.toBranch || !m.fromBranch) throw new Error('هذه ليست تحويل رصيد بين فرعين.');
+      m.xbSettle = on ? '1' : '0'; write_('movements', m, m._r);
+      log_(u, '', on ? 'احتساب إرجاع بين الفروع' : 'إلغاء احتساب إرجاع', m.id + ' — ' + m.fromBranch + ' ← ' + m.toBranch + ' — ' + fmtAmt_(m.amount));
+      return { ok: true };
+    });
+  };
+  API_FNS.xbSettleMark = 1;
+
+  /* الربط بطلب فرع آخر يُعلّم الطلب بالفرع المحوَّل من حسابه */
+  const lm0 = G.linkMovement;
+  G.linkMovement = function (e, mid, rid) {
+    const r = lm0.apply(this, arguments);
+    try {
+      withLock_(function () {
+        const m = rows_('movements').find(function (x) { return x.id === String(mid || ''); }), t = rows_('transfers').find(function (x) { return x.id === String(rid || ''); });
+        if (m && t && m.fromBranch && t.branch && m.fromBranch !== t.branch && t.xbFrom !== m.fromBranch) { t.xbFrom = m.fromBranch; write_('transfers', t, t._r); }
+      });
+    } catch (x) {}
+    return r;
+  };
+  const ul0 = G.unlinkReceipt;
+  G.unlinkReceipt = function (e, id) {
+    const t0 = rows_('transfers').find(function (x) { return x.id === id; });
+    const mids = t0 ? rows_('movements').filter(function (m) { return m.requestId === id || (t0.movementId && m.id === t0.movementId); }).map(function (m) { return m.id; }) : [];
+    const res = ul0.apply(this, arguments);
+    try {
+      withLock_(function () {
+        const t = rows_('transfers').find(function (x) { return x.id === id; });
+        if (t && t.xbFrom) { t.xbFrom = ''; write_('transfers', t, t._r); }
+        rows_('movements').forEach(function (m) { if (mids.indexOf(m.id) >= 0 && m.xbAuto) { m.xbAuto = ''; write_('movements', m, m._r); } });
+      });
+    } catch (x) {}
+    return res;
+  };
+
+  /* الربط التلقائي بين الفروع: حوالة بلا طلب، لا يطابقها طلب من فرعها، ويطابقها طلب واحد فقط من فرع آخر بالاسم (أو الحساب) والمبلغ نفسه */
+  G.xbScan = function (e) {
+    auth_(e, ['officer', 'admin']);
+    const A = G.al_; if (!A) return { linked: 0, ids: [], need: [] };
+    const c = A.cfg_(), cx = { mode: 'amt', tol: 0, tols: {} }, V = rows_('vendors'), T = rows_('transfers'), lo = Date.now() - 45 * 864e5;
+    const pend = T.filter(function (b) { return A.pend_(b) && !b.claimTo; });
+    const todo = [], need = [];
+    rows_('movements').forEach(function (m) {
+      if (m.requestId || m.toBranch || (m.side || 'out') === 'in' || m.kind === BILL_KIND || !m.fromBranch || !(Number(m.amount) > 0)) return;
+      if (ts_(m.createdAt || m.date) < lo) return;
+      const nl = A.noList_(m);
+      if (pend.some(function (b) { return b.branch === m.fromBranch && nl.indexOf(b.id) < 0 && !A.fits_(b, m, V, c); })) return;
+      const cs = pend.filter(function (b) { return b.branch && b.branch !== m.fromBranch && nl.indexOf(b.id) < 0 && !A.fits_(b, m, V, cx, { anyBranch: true }); });
+      if (cs.length === 1) todo.push([m.id, cs[0].id]);
+      else if (cs.length > 1) need.push({ mid: m.id, ids: cs.slice(0, 5).map(function (b) { return b.id; }) });
+    });
+    const ids = [];
+    todo.forEach(function (x) {
+      try {
+        G.linkMovement(e, x[0], x[1], true);
+        const u = auth_(e);
+        withLock_(function () {
+          const m = rows_('movements').find(function (q) { return q.id === x[0]; }), t = rows_('transfers').find(function (q) { return q.id === x[1]; });
+          if (m) { m.xbAuto = '1'; write_('movements', m, m._r); }
+          if (t) { t.autoLink = now_(); t.autoBy = u.username; write_('transfers', t, t._r); }
+        });
+        ids.push(x[1]);
+      } catch (er) {}
+    });
+    return { linked: ids.length, ids: ids, need: need };
+  };
+  API_FNS.xbScan = 1;
+
+  /* حالة الإرجاع على الطلب (للفرع صاحب الطلب) وعلى الحوالة (للفرع المحوَّل من حسابه) */
+  const ct0 = G.clientT_;
+  G.clientT_ = function (t) {
+    const r = ct0.apply(this, arguments);
+    try {
+      if (t && t.xbFrom && G.__xbReq) {
+        const x = G.__xbReq[t.id];
+        if (x) r.xb = { from: x.p.creditor, st: x.d.st, back: x.d.back, left: x.d.left, pairLeft: x.p.left };
+      }
+    } catch (x) {}
+    return r;
+  };
+  const gd0 = G.getData;
+  G.getData = function () {
+    try { G.__xbReq = byReq_(ledger_()); } catch (x) { G.__xbReq = null; }
+    try { return gd0.apply(this, arguments); } finally { G.__xbReq = null; }
+  };
+  const gm0 = G.getMovements;
+  G.getMovements = function (e) {
+    const r = gm0.apply(this, arguments);
+    try {
+      if (Array.isArray(r) && r.length) {
+        const mm = byMv_(ledger_()), um = usersMap_(), u = auth_(e);
+        r.forEach(function (m) {
+          const x = mm[m.id]; if (!x) return;
+          m.xb = { rid: x.d.rid, br: x.p.debtor, by: shownName_(um, x.d.by, u), st: x.d.st, back: x.d.back, left: x.d.left, pairLeft: x.p.left, auto: x.d.auto };
+        });
+      }
+    } catch (x) {}
+    return r;
+  };
+})();
+/* ===== تقوية كلمات المرور: اشتقاق أقوى (100 ألف دورة) بمحرك التشفير في الجهاز، يُرقّى تلقائياً عند الدخول ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const STRONG = 100000;
+  try { if (!SCHEMA.users.cols.some(function (c) { return c[0] === 'stk'; })) SCHEMA.users.cols.push(['stk', 'ختم الجلسات']); } catch (x) {}
+  /* ترقية التشفير تغيّر نص كلمة المرور المخزّن، والجلسات مربوطة بآخره: نحفظ الختم القديم ما دام التشفير المرقّى هو نفسه،
+     فلا يخرج المستخدم من أجهزته الأخرى. أي تغيير لاحق لكلمة المرور يكسر الربط فتنتهي الجلسات كالمعتاد */
+  function core_(u) {
+    const h = String(u && u.hash || ''), k = String(u && u.stk || ''), j = k.indexOf(':');
+    return j > 0 && k.slice(j + 1) === h.slice(-12) ? k.slice(0, j) : h.slice(-12);
+  }
+  const st0 = G.stamp_;
+  G.stamp_ = function (u) {
+    const k = String(u && u.stk || ''), j = k.indexOf(':');
+    if (j > 0 && k.slice(j + 1) === String(u.hash || '').slice(-12)) return k.slice(0, j) + (u._role ? 'u' : '');
+    return st0.apply(this, arguments);
+  };
+  const sub = function () {
+    try { const c = G.crypto || (typeof crypto !== 'undefined' ? crypto : null); return c && c.subtle && typeof c.subtle.deriveBits === 'function' && typeof TextEncoder !== 'undefined' ? c.subtle : null; } catch (x) { return null; }
+  };
+  const enc = function (s) { return new TextEncoder().encode(String(s)); };
+  /* نفس خوارزمية pbkdf2_ (PBKDF2-HMAC-SHA256، 32 بايت) لكن أسرع بمئة مرة */
+  async function derive(pw, salt, n) {
+    const s = sub();
+    const k = await s.importKey('raw', enc(pw), 'PBKDF2', false, ['deriveBits']);
+    const b = await s.deriveBits({ name: 'PBKDF2', salt: enc(salt), iterations: n, hash: 'SHA-256' }, k, 256);
+    return Array.from(new Uint8Array(b)).map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+  G.pwDerive_ = derive;
+  let pre = null;
+  const pc0 = G.pwCheck_;
+  G.pwCheck_ = function (u, p) {
+    if (pre && u && pre.h === String(u.hash || '') && pre.p === String(p)) return pre.ok;
+    return pc0.apply(this, arguments);
+  };
+  async function prep(u, p) {
+    pre = null;
+    const h = String(u && u.hash || '');
+    if (!sub() || h.indexOf('p2$') !== 0) return;
+    const r = h.split('$'), n = Number(r[1]) || 0;
+    if (n < 20000) return;
+    try { pre = { h: h, p: String(p), ok: eqConst_(await derive(String(p), r[2], n), r[3]) }; } catch (x) { pre = null; }
+  }
+  function userBy(name) { const t = String(name || '').trim().toLowerCase(); return rows_('users').find(function (u) { return u.username === t; }); }
+  async function upgrade(name, pass) {
+    const u = userBy(name);
+    if (!u || !sub()) return;
+    const h = String(u.hash || '');
+    if (h.indexOf('p2$') !== 0 || (Number(h.split('$')[1]) || 0) >= STRONG) return;
+    const salt = Utilities.getUuid().replace(/-/g, ''), d = await derive(String(pass || ''), salt, STRONG);
+    withLock_(function () {
+      const x = userBy(name);
+      if (!x || String(x.hash) !== h) return;
+      const keep = core_(x);
+      x.hash = 'p2$' + STRONG + '$' + salt + '$' + d; x.salt = ''; x.stk = keep + ':' + x.hash.slice(-12);
+      write_('users', x, x._r);
+    });
+  }
+  const lg0 = G.login;
+  G.login = async function (name, pass) {
+    const u = userBy(name);
+    if (u) await prep(u, pass || '');
+    let r;
+    try { r = lg0.apply(this, arguments); } finally { pre = null; }
+    try { if (r && r.token) await upgrade(name, pass); } catch (x) {}
+    return r;
+  };
+  const cp0 = G.changePassword;
+  G.changePassword = async function (e, o) {
+    let u = null; try { u = auth_(e); } catch (x) {}
+    if (u) await prep(u, o || '');
+    let r;
+    try { r = cp0.apply(this, arguments); } finally { pre = null; }
+    try { if (r && u) await upgrade(u.username, arguments[2]); } catch (x) {}
+    return r;
+  };
+})();
+/* ===== الأداء مع كثرة البيانات: البحث عن طلب برقمه دون نسخ الجدول كله، وقراءة بلا نسخ لحسابات الاطلاع فقط ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  /* نسخ صفوف للقراءة فقط (لا تُعدَّل): لحسابات الجاري وما شابهها */
+  G.rowsRO_ = function (e) {
+    const L = TAMM.list('t_' + e), out = [], first = SCHEMA[e].cols[0][0];
+    for (let i = 0; i < L.length; i++) { const t = rowTpl_(e, L[i]); if (t[first] !== '') out.push(t); }
+    return out;
+  };
+  const ft0 = G.findT_;
+  G.findT_ = function (id) {
+    try {
+      const L = TAMM.list('t_transfers'), k = String(id || '');
+      let rec = null;
+      for (let i = 0; i < L.length; i++) { const x = L[i]; if (x && x.r && x.r.id === k) { rec = x; break; } }
+      if (rec) {
+        const tpl = rowTpl_('transfers', rec);
+        if (tpl.id !== '') {
+          const t = rowCopy_('transfers')(tpl), h = G.waitHide_ ? G.waitHide_() : null;
+          if (!(h && t.status === ST.WAIT && !h(t))) return t;
+        }
+      }
+    } catch (x) {}
+    return ft0.apply(this, arguments);
+  };
+  /* جهاز واحد فقط يربط الإيصالات تلقائياً في نفس الوقت، حتى لا يربط جهازان الحوالة نفسها بطلبين مختلفين */
+  G.alLease = function (e) {
+    auth_(e, ['officer', 'admin']);
+    let me = '';
+    try { me = String(TAMM.ls.get('tamm_dev_id', '') || ''); } catch (x) {}
+    if (!me) { me = 'd' + TAMM.newId(); try { TAMM.ls.set('tamm_dev_id', me); } catch (x) {} }
+    const cur = String(TAMM.props.AL_LEASE || '').split('|'), at = Number(cur[1]) || 0, now = Date.now();
+    if (cur[0] && cur[0] !== me && now - at < 300000 && at <= now + 60000) return { ok: false };
+    if (cur[0] !== me || now - at > 150000) TAMM.kvSet('props', 'AL_LEASE', me + '|' + now);
+    return { ok: true };
+  };
+  API_FNS.alLease = 1;
+  /* ساعة الجهاز غير مضبوطة (فرق أكثر من 10 دقائق عن الخادم): يعمل النظام بوقت الخادم حتى لا تُسجَّل الطلبات والحوالات بتواريخ خاطئة
+     فتفشل مطابقة الإيصالات بالتاريخ أو تختلط أيام الحد اليومي */
+  TAMM.clockFix = function () {
+    if (!TAMM.backend || typeof TAMM.backend.serverNow !== 'function' || TAMM.mode !== 'cloud') return Promise.resolve(0);
+    const t0 = Date.now();
+    return Promise.resolve(TAMM.backend.serverNow()).then(function (s) {
+      const t1 = Date.now(); s = Number(s);
+      if (!s || t1 - t0 > 20000) return 0;
+      const skew = Math.round(s - (t0 + t1) / 2);
+      if (G.Date.__skew != null) { G.Date.__skew = Math.abs(skew + G.Date.__skew) < 10 * 60000 ? 0 : skew + G.Date.__skew; TAMM.clockSkew = G.Date.__skew; return G.Date.__skew; }
+      if (Math.abs(skew) < 10 * 60000) return 0;
+      const R = G.Date;
+      const D = function (a, b, c, d, e, f, g) {
+        if (!(this instanceof D)) return R();
+        const n = arguments.length;
+        return n === 0 ? new R(R.now() + D.__skew) : n === 1 ? new R(a) : new R(a, b, c === undefined ? 1 : c, d || 0, e || 0, f || 0, g || 0);
+      };
+      D.prototype = R.prototype; D.UTC = R.UTC; D.parse = R.parse;
+      D.now = function () { return R.now() + D.__skew; };
+      D.__skew = skew; G.Date = D; TAMM.clockSkew = skew;
+      try { console.warn('clock skew corrected: ' + Math.round(skew / 60000) + ' min'); } catch (x) {}
+      return skew;
+    }).catch(function () { return 0; });
+  };
+  if (typeof TAMM.start === 'function' && !TAMM.start._ck) {
+    const s0 = TAMM.start;
+    TAMM.start = function () { return s0.apply(this, arguments).then(function (m) { setTimeout(function () { TAMM.clockFix(); }, 4000); return m; }); };
+    TAMM.start._ck = 1;
+  }
 })();
