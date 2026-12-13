@@ -2003,7 +2003,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     f && f.parentNode ? f.parentNode.insertBefore(el, f) : body.insertBefore(el, body.firstChild);
   }
   var remT = 0;
-  function remTick() { clearTimeout(remT); remT = setTimeout(function () { try { homeHead(); remRows(); remBar(); avPaint(); } catch (e) {} }, 60); }
+  function remTick() { try { homeHead(); } catch (e) {} clearTimeout(remT); remT = setTimeout(function () { try { homeHead(); remRows(); remBar(); avPaint(); } catch (e) {} }, 60); }
 
   /* ---------- الصورة الشخصية ---------- */
   var AV = {}, AVt = 0, AVdet = '';
@@ -6745,4 +6745,39 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   s.textContent = 'button,a,[role=button],[data-v],.nav-i,.tab,.stat,label,select,input[type=checkbox]{touch-action:manipulation}' +
     'button:active,[role=button]:active,a:active{transition-duration:0s!important}';
   document.head.appendChild(s);
+})();
+/* ===== التحديث الهادئ: لا اهتزاز للشاشة ولا تجميد أثناء العمل ===== */
+(function () {
+  var lr = null, last = 0, T = 0, pend = null, busy = false;
+  function acting() { return Date.now() - (S.lastAct || 0) < 2500; }
+  async function runNow(news) {
+    busy = true;
+    var v = document.getElementById('view'), h = v ? v.offsetHeight : 0, view = S.view, y = window.scrollY;
+    if (v && h) v.style.minHeight = h + 'px';
+    try { await lr(news); } catch (e) {}
+    last = Date.now(); busy = false;
+    if (S.view === view && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
+    setTimeout(function () { if (v) v.style.minHeight = ''; }, 900);
+  }
+  function schedule(wait) {
+    clearTimeout(T);
+    T = setTimeout(function tick() {
+      if (busy || acting() || document.hidden) { T = setTimeout(tick, 1200); return; }
+      var n = pend || []; pend = null; runNow(n);
+    }, Math.max(300, wait));
+  }
+  function calm(news) {
+    news = news || [];
+    pend = (pend || []).concat(news);
+    var gap = Date.now() - last, min = news.length ? 2500 : 20000;
+    schedule(min - gap);
+    return Promise.resolve();
+  }
+  function hook() {
+    if (typeof window.liveRefresh !== 'function') return false;
+    if (window.liveRefresh.__calm) return true;
+    lr = window.liveRefresh; calm.__calm = 1; window.liveRefresh = calm; last = Date.now();
+    return true;
+  }
+  if (!hook()) var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 400);
 })();

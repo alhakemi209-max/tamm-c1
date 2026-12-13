@@ -61,13 +61,15 @@
     for (var i = 0; i < ka.length; i++) if (a[ka[i]] !== b[ka[i]]) return false;
     return true;
   }
+  /* مفاتيح تشغيلية تتغير وحدها (حجز الربط التلقائي، الجلسات، الصيانة) لا تستدعي إعادة رسم الشاشة */
+  var QUIET_P = /^(AL_LEASE|S_|AV_|PUSH_U_|MAINT_DAY|FRESH_DAY|ARCH_AUTO_LAST|AR_TRIED|UPDATE_AT|DRIVE_AT)/;
   TAMM.applyRemote = function (c, id, data) {
     if (c === 'props' || c === 'live') {
-      var m = c === 'props' ? TAMM.props : TAMM.live;
-      if (!data || data.d) { if (!(id in m)) return false; delete m[id]; return true; }
+      var m = c === 'props' ? TAMM.props : TAMM.live, loud = !(c === 'props' && QUIET_P.test(id));
+      if (!data || data.d) { if (!(id in m)) return false; delete m[id]; return loud; }
       var v = String(data.v == null ? '' : data.v);
       if (m[id] === v) return false;
-      m[id] = v; return true;
+      m[id] = v; return loud;
     }
     var t = tbl(c);
     if (!data || data.d) { if (!t.m.delete(id)) return false; t.sorted = null; return true; }
@@ -79,7 +81,7 @@
   /* عند وصول تغيير من جهاز آخر تُحدَّث علامة التغيير المحلية لتُعيد الواجهة التحميل */
   var revN = 0;
   TAMM.onRemote = function (c) {
-    if (c === 'live' || c === 't_log' || c === 't_users') return;
+    if (c === 'live' || c === 't_log' || c === 't_users' || c === 't_hb') return;
     cacheMem[c === 't_messages' ? 'crev' : 'rev'] = { v: Date.now() + '-r' + (revN++), x: Date.now() + 216e5 };
     /* أبلغ الواجهة فوراً بدل انتظار الفحص الدوري، فتظهر الحوالات والطلبات الجديدة خلال ثانية */
     clearTimeout(TAMM._nudgeT);
