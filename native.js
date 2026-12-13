@@ -1846,7 +1846,7 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
   }
   function riskOf(id) { return RK.data && RK.data.rows.find(function (r) { return r.id === id; }); }
   async function riskBar() {
-    var v = $('#view'); try { if (!v || S.view !== 'requests' || !riskCan()) return; } catch (e) { return; }
+    var v = $('#view'); try { if (!v || S.view !== 'requests' || !riskCan()) return; /* الشريط مخفي من الإعدادات: لا داعي لفحص كل الطلبات في الخلفية */ if (!(S.settings && S.settings.pro && S.settings.pro.bars && S.settings.pro.bars.risk)) { var ob = $('#rkBar'); ob && ob.remove(); return; } } catch (e) { return; }
     var d = await riskLoad(); if (!d || !v || S.view !== 'requests') return;
     var old = $('#rkBar'); if (!d.rows.length) { old && old.remove(); return; }
     var html = '<span class="rk-dot"></span><span class="rk-t"><b>فحص المخاطر:</b> ' + (d.high ? '<b class="num">' + d.high + '</b> طلب عالي الخطورة' + (d.med ? ' و' : '') : '') + (d.med ? '<b class="num">' + d.med + '</b> يحتاج مراجعة' : '') + ' قبل التحويل</span><span class="rk-go">عرض ‹</span>';
@@ -2033,8 +2033,11 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
     }
     var v = $('#view');
     if (v) {
-      v.querySelectorAll('.row[data-id]').forEach(function (r) {
-        var t = (S.data || []).find(function (x) { return x.id === r.dataset.id; });
+      var rows = v.querySelectorAll('.row[data-id]'), idm = null;
+      /* فهرس بالرقم بدل البحث في كل الطلبات لكل صف (كان يبطّئ فتح الطلبات مع كثرة البيانات) */
+      if (rows.length) { idm = {}; (S.data || []).forEach(function (x) { idm[x.id] = x; }); }
+      rows.forEach(function (r) {
+        var t = idm[r.dataset.id];
         avSet(r.querySelector('.c1 .m'), t ? avOf(t.createdBy) || (t.createdBy ? '' : avByName(t.createdByName)) : '', 'xs');
       });
       v.querySelectorAll('tr [data-u]').forEach(function (b) { avSet(b.closest('tr').querySelector('td'), avOf(b.dataset.u), 'sm'); });
@@ -2985,6 +2988,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function doneSet() { if (!DONE) { DONE = {}; try { (localStorage.getItem(DONE_K) || '').split(',').forEach(function (k) { k && (DONE[k] = 1); }); } catch (e) {} } return DONE; }
   function markDone(k) { if (!k) return; doneSet()[k] = 1; try { IB.nk && IB.nk[k] && MARKQ.push(IB.nk[k]); } catch (e) {} }
   function saveDone() { try { var a = Object.keys(doneSet()); a.length > 40000 && (a = a.slice(-40000)); localStorage.setItem(DONE_K, a.join(',')); } catch (e) {} }
+  /* إيصال حذفه مسؤول التحويلات من قائمة المطابقة: يُعلَّم منتهياً فلا يُسحب من المجلد مرة أخرى */
+  window.ibDone = function (h) { var k = IB.path[h]; if (!k) return; markDone(k); delete IB.path[h]; saveDone(); };
   async function toFile(f) {
     var r = await nat('inboxRead', f.path); if (!r || !r.ok || !r.data) return null;
     var s = atob(r.data), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
@@ -6602,4 +6607,142 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     if (u !== wasUser) { wasUser = u; X.data = null; X.at = 0; X.shown = null; X.br = ''; X.open = ''; if (u) load(true); return; }
     if (u && !document.hidden) { load(false); scan(); }
   }, 5000);
+})();
+/* ===== حذف إيصال من المطابقة والحوالات، الجداول بدون شريط سحب، وعين كلمة المرور ===== */
+(function () {
+  'use strict';
+  var TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg>';
+  var EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  function e2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function officer() { try { return ['officer', 'admin'].indexOf(role()) >= 0; } catch (e) { return false; } }
+  function css() {
+    if (document.getElementById('rdCss')) return;
+    var s = document.createElement('style'); s.id = 'rdCss';
+    s.textContent =
+      /* الجداول تتقلّص لتناسب الشاشة بدل شريط السحب (على الكمبيوتر) */
+      '@media(min-width:721px){.tbl-wrap .tbl th[style*="min-width"]{min-width:0!important}.tbl-wrap .tbl td,.tbl-wrap .tbl th{padding-inline:7px}' +
+      '.tbl-wrap .tbl td .tag{white-space:normal;max-width:160px;display:inline-block;line-height:1.55;text-align:center}' +
+      '.tbl-wrap .tbl .mono{word-break:break-all;overflow-wrap:anywhere}.tbl-wrap .tbl td.wrap{overflow-wrap:anywhere}' +
+      '.tbl-wrap .tbl td select.field{width:100%;min-width:0;max-width:240px}' +
+      '#rcOut td.wrap .off{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
+      '#mList td select.field{max-width:150px}#mList td{overflow-wrap:anywhere}}' +
+      '[data-theme=dark] .note.warn{background:rgba(245,158,11,.14);color:var(--ink)}' +
+      '.rd-del{border:1px solid var(--line);background:transparent;color:var(--bad);border-radius:9px;width:32px;height:32px;display:inline-grid;place-items:center;cursor:pointer;vertical-align:middle;padding:0}' +
+      '.rd-del:hover,.rd-del.sure{background:var(--bad-soft)}.rd-del.sure{border-color:var(--bad)}.rd-del svg{width:16px;height:16px}.rd-del:disabled{opacity:.5;cursor:default}' +
+      /* عين كلمة المرور */
+      'input[type=password]::-ms-reveal,input[type=password]::-ms-clear{display:none}' +
+      '.pw-box{position:relative;display:block}.pw-box>input{padding-left:44px!important}' +
+      '.pw-eye{position:absolute;left:6px;right:auto;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;background:transparent;color:var(--ink-3);border-radius:8px;display:grid;place-items:center;cursor:pointer;padding:0}' +
+      '.pw-eye:hover{color:var(--ink);background:var(--surface-2)}.pw-eye svg{width:19px;height:19px}';
+    document.head.appendChild(s);
+  }
+
+  /* ---------- عين كلمة المرور: تُظهر الرمز وتخفيه ---------- */
+  function eyes() {
+    document.querySelectorAll('input[type=password]:not([data-pw]), input[data-pw="1"]').forEach(function (inp) {
+      if (inp.dataset.pw === '1' && inp.parentNode && inp.parentNode.classList.contains('pw-box')) return;
+      inp.dataset.pw = '1';
+      var box = document.createElement('span'); box.className = 'pw-box';
+      inp.parentNode.insertBefore(box, inp); box.appendChild(inp);
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'pw-eye'; b.tabIndex = -1;
+      b.setAttribute('aria-label', 'إظهار كلمة المرور'); b.innerHTML = EYE;
+      b.onmousedown = function (ev) { ev.preventDefault(); };
+      b.onclick = function () {
+        var show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        b.innerHTML = show ? EYE_X : EYE; b.setAttribute('aria-label', show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+        try { inp.focus(); var n = inp.value.length; inp.setSelectionRange(n, n); } catch (e) {}
+      };
+      box.appendChild(b);
+    });
+  }
+
+  /* ---------- المطابقة: حذف إيصال من القائمة ---------- */
+  var IGN_K = 'tamm_rc_ignored';
+  function ignored() { try { return JSON.parse(localStorage.getItem(IGN_K) || '[]') || []; } catch (e) { return []; } }
+  window.rcIgnored = function (h) { return !!h && ignored().indexOf(h) >= 0; };
+  function ignore(h) { if (!h) return; var l = ignored(); if (l.indexOf(h) < 0) l.push(h); try { localStorage.setItem(IGN_K, JSON.stringify(l.slice(-3000))); } catch (e) {} }
+  function rcCol() {
+    var out = document.getElementById('rcOut'); if (!out || !officer() || !S.rc || !S.rc.length) return;
+    var tr = out.querySelector('thead tr'); if (!tr || tr.querySelector('.rd-h')) return;
+    tr.insertAdjacentHTML('beforeend', '<th class="rd-h" aria-label="حذف"></th>');
+    out.querySelectorAll('tbody tr').forEach(function (row) {
+      var ck = row.querySelector('[data-inc]'), i = ck ? Number(ck.dataset.inc) : -1, r = S.rc[i];
+      var td = document.createElement('td');
+      if (r && r.result !== 'done') td.innerHTML = '<button class="rd-del" type="button" data-rcdel="' + i + '" title="حذف من القائمة" aria-label="حذف من القائمة">' + TRASH + '</button>';
+      row.appendChild(td);
+    });
+    out.querySelectorAll('[data-rcdel]').forEach(function (b) {
+      b.onclick = function () {
+        if (!b.classList.contains('sure')) {
+          b.classList.add('sure'); b.title = 'اضغط مرة ثانية للحذف';
+          setTimeout(function () { b.classList.remove('sure'); b.title = 'حذف من القائمة'; }, 3000);
+          return;
+        }
+        var i = Number(b.dataset.rcdel), r = S.rc[i]; if (!r) return;
+        ignore(r.hash);
+        try { if (window.ibDone && r.hash) window.ibDone(r.hash); } catch (e) {}
+        S.rc.splice(i, 1);
+        try { drawReceipts(); } catch (e) {}
+        try { rcSum(); } catch (e) {}
+        toast('حُذف الإيصال من القائمة.');
+      };
+    });
+  }
+
+  /* ---------- الحوالات: حذف إيصال مسجّل ---------- */
+  function mvCol() {
+    var box = document.getElementById('mList'); if (!box || !officer() || !S.mv || !S.mv.list) return;
+    var by = {}; S.mv.list.forEach(function (m) { by[m.id] = m; });
+    box.querySelectorAll('tbody tr').forEach(function (tr) {
+      if (tr.querySelector('.rd-del')) return;
+      var idc = tr.querySelector('td.mono'), m = idc && by[idc.textContent.trim()]; if (!m) return;
+      var rb = Array.from(tr.querySelectorAll('button')).find(function (x) { return x.textContent.trim() === 'الإيصال'; });
+      var host = rb ? rb.parentNode : tr.lastElementChild; if (!host) return;
+      var b = document.createElement('button'); b.className = 'rd-del'; b.type = 'button'; b.title = 'حذف الإيصال'; b.setAttribute('aria-label', 'حذف الإيصال'); b.innerHTML = TRASH;
+      b.onclick = function (ev) { ev.stopPropagation(); delModal(m); };
+      if (rb) rb.insertAdjacentElement('afterend', b); else host.appendChild(b);
+      if (rb) rb.insertAdjacentText('afterend', ' ');
+    });
+  }
+  function money0(v) { try { return money(v); } catch (e) { return String(v); } }
+  function delModal(m) {
+    var who = m.toName || m.toBranch || '';
+    openModal('<div class="sh-head"><div><h3>حذف الإيصال ' + e2(m.id) + '</h3><div class="m">' + e2([m.fromBranch, who, money0(m.amount) + ' ر.س', m.date].filter(Boolean).join(' · ')) + '</div></div><button class="x" data-close type="button" aria-label="إغلاق">✕</button></div>' +
+      '<div class="sh-body"><div class="note warn">يُحذف الإيصال وملفه من الحوالات نهائياً ويُسجَّل في سجل العمليات.' + (m.requestId ? ' وهو مربوط بالطلب <b class="mono">' + e2(m.requestId) + '</b>، فيُفك الربط أولاً ويرجع الطلب «بانتظار التحويل».' : '') + '</div>' +
+      '<label class="lbl req" for="rdWhy" style="margin-top:12px;display:block">سبب الحذف</label><input class="field" id="rdWhy" maxlength="200" placeholder="مثلاً: إيصال مكرر">' +
+      '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" id="rdGo" type="button" style="background:var(--bad);border-color:var(--bad)">حذف الإيصال</button><button class="btn ghost" data-close type="button">إلغاء</button></div></div>', true);
+    var inp = document.getElementById('rdWhy'), go = document.getElementById('rdGo');
+    try { inp.focus(); } catch (e) {}
+    go.onclick = async function () {
+      var why = inp.value.trim();
+      if (why.length < 3) { toast('اكتب سبب الحذف.', true); inp.focus(); return; }
+      go.disabled = true; go.textContent = 'جارٍ الحذف…';
+      try {
+        var r = await call('deleteMovement', S.token, m.id, why);
+        closeModal();
+        S.mv.list = (S.mv.list || []).filter(function (x) { return x.id !== m.id; });
+        try { drawMoves(); } catch (e) {}
+        try { loadMoves(); } catch (e) {}
+        if (r && r.unlinked && r.unlinked.length) { try { await loadData(true); } catch (e) {} }
+        toast('حُذف الإيصال ' + m.id + (r && r.unlinked && r.unlinked.length ? ' وفُك ربطه من ' + r.unlinked.join('، ') : '') + '.');
+      } catch (e) { go.disabled = false; go.textContent = 'حذف الإيصال'; toast(e.message, true); }
+    };
+  }
+
+  function run() { css(); eyes(); rcCol(); mvCol(); }
+  css();
+  var tm = 0;
+  new MutationObserver(function () { clearTimeout(tm); tm = setTimeout(run, 80); }).observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(run, 300);
+})();
+/* ===== استجابة أسرع للمس والنقر على الكمبيوتر واللابتوب ===== */
+(function () {
+  'use strict';
+  var s = document.createElement('style');
+  /* يلغي انتظار المتصفح للنقرة المزدوجة على شاشات اللمس، وتظهر ضغطة الزر فوراً */
+  s.textContent = 'button,a,[role=button],[data-v],.nav-i,.tab,.stat,label,select,input[type=checkbox]{touch-action:manipulation}' +
+    'button:active,[role=button]:active,a:active{transition-duration:0s!important}';
+  document.head.appendChild(s);
 })();

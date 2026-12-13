@@ -3274,10 +3274,16 @@ API_FNS.aiBalancesFromText = 1;
       const n = net_(t), avail = availOf_(T, t.branch);
       let bump = [];
       if (avail !== null && n > avail + 0.005) {
-        const cand = T.filter(function (x) { return x.branch === t.branch && x.id !== t.id && movable_(x); }).sort(sorter_()).reverse();
-        let free = avail;
+        /* استبدال: يُعاد للانتظار الأقل أهمية من المعتمد الذي لم يبدأ تنفيذه، بقدر مبلغ الاستثناء فقط.
+           حتى لو كانت التزامات الفرع أصلاً أكبر من رصيده (طلبات قديمة قبل نظام الرصيد)، يكفي أن يُستبدل بمبلغه */
+        /* طلب قديم اعتُمد قبل نظام الرصيد ورفعه محاسب الفرع نفسه (لا ما رفعه مدير الحسابات أو اعتُمد رغم الرصيد) */
+        const UR = {}; rows_('users').forEach(function (q) { UR[q.username] = q; });
+        const legacy_ = function (x) { const c = UR[x.createdBy]; return x.status === ST.NEW && !x.balGate && !x.balTop && x.balForce !== '1' && !x.claimTo && !x.shareOnly && !!c && effRole_(c.role) === 'branch'; };
+        const cand = T.filter(function (x) { return x.branch === t.branch && x.id !== t.id && (movable_(x) || legacy_(x)); }).sort(sorter_()).reverse();
+        let free = Math.max(0, avail);
         for (let i = 0; i < cand.length && n > free + 0.005; i++) { bump.push(cand[i]); free = r2_(free + net_(cand[i])); }
         if (n > free + 0.005) {
+          if (!cand.length) throw new Error('لا توجد حوالات معتمدة لـ' + t.branch + ' لم يبدأ تنفيذها حتى تُستبدل بهذه الحوالة. حدّث رصيد الفرع أو اطلب اعتمادها من مسؤول التحويلات.');
           const bal = bal_(t.branch);
           throw new Error('رصيد ' + t.branch + ' لا يكفي هذه الحوالة حتى بعد إرجاع كل المعتمد للانتظار (ينقصها ' + fmtAmt_(r2_(n - free)) + ').' + (bal !== null && n > bal ? ' حدّث رصيد الفرع' : ' حدّث الرصيد') + ' أو اطلب اعتمادها من مسؤول التحويلات.');
         }
@@ -3890,6 +3896,35 @@ API_FNS.aiBalancesFromText = 1;
     } catch (x) {}
     return r;
   };
+})();
+/* ===== حذف إيصال مسجّل من الحوالات (مسؤول التحويلات ومدير النظام): يُفك ربطه أولاً إن كان مربوطاً بطلب ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  G.deleteMovement = function (e, mid, why) {
+    const u = auth_(e, ['officer', 'admin']);
+    why = String(why || '').trim();
+    if (why.length < 3) throw new Error('اكتب سبب الحذف (3 أحرف على الأقل).');
+    mid = String(mid || '');
+    const m0 = rows_('movements').find(function (x) { return x.id === mid; });
+    if (!m0) throw new Error('الإيصال غير موجود.');
+    /* الطلبات المربوطة به ترجع «بانتظار التحويل» */
+    const linked = rows_('transfers').filter(function (t) { return (t.movementId === mid || m0.requestId && t.id === m0.requestId) && (t.status === ST.PAID || t.status === ST.DONE); }).map(function (t) { return t.id; });
+    linked.forEach(function (id) { G.unlinkReceipt(e, id, 'حذف الإيصال ' + mid + ': ' + why); });
+    return withLock_(function () {
+      const m = rows_('movements').find(function (x) { return x.id === mid; });
+      if (!m) throw new Error('الإيصال غير موجود.');
+      const fid = m.receiptId;
+      if (fid && !rows_('transfers').some(function (t) { return t.receiptId === fid || t.attachId === fid; }) && !rows_('movements').some(function (x) { return x.id !== m.id && x.receiptId === fid; })) {
+        try { deleteFile_(fid); } catch (x) {}
+      }
+      touch_('movements');
+      TAMM.remove('t_movements', m._r);
+      logMany_([{ time: now_(), username: u.username, id: linked[0] || '', action: 'حذف إيصال', _b: m.fromBranch || m.toBranch || '', _x: m.id + ' — ' + (m.toName || m.toBranch || '') + ' — ' + fmtAmt_(m.amount) + ' — ' + (m.date || ''), details: why + (linked.length ? ' | فُك ربطه من ' + linked.join('، ') : '') }]);
+      TAMM.flush();
+      return { ok: true, unlinked: linked };
+    });
+  };
+  API_FNS.deleteMovement = 1;
 })();
 /* ===== تقوية كلمات المرور: اشتقاق أقوى (100 ألف دورة) بمحرك التشفير في الجهاز، يُرقّى تلقائياً عند الدخول ===== */
 (function () {
