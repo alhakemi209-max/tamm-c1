@@ -2479,6 +2479,9 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   /* المرشحون لحوالة: نفس المبلغ وبانتظار التحويل؛ قوي إذا طابق اسم المورد، ضعيف إذا لم يُقرأ الاسم وكان الفرع نفسه */
   function mvCands(m) {
     const nm = mvName(m), cn = coreName(nm), nv = nm ? vendorByName(nm) : null, out = [];
+    /* سطر الحساب في بعض الإيصالات فيه اسم المستفيد كما سجّله البنك: «الاسم / رقم الحساب» */
+    const pb = { toAccount: m.toAccount }; try { if (window.rcNorm) rcNorm(pb); } catch (e) {}
+    const nmB = pb.toNameB || '', cnB = coreName(nmB), nvB = nmB ? vendorByName(nmB) : null, acc = pb.toNameB ? pb.toAccount : m.toAccount;
     (S.data || []).forEach(t => {
       if (!isPending(t) || t.shareOnly || !amtEq(m.amount, t)) return;
       /* الحوالة تُربط بطلب الفرع الذي حُوّلت من حسابه فقط */
@@ -2487,8 +2490,11 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       /* نفس قواعد المطابقة في كل الشاشات: الفرع شرط، والاسم أو الحساب حسب طريقة المطابقة في الإعدادات */
       if (!m.fromBranch) return;
       const mode = (window.rcMatchCfg ? rcMatchCfg().mode : 'amt');
-      const nmHit = !!(p.length >= 4 && cn.length >= 4 && (p.includes(cn) || cn.includes(p)) || nv && nv.key && nv.key === t.vendorKey || nm && window.rcSkHit && rcSkHit(t.vendorName, nm));
-      let acHit = false; try { acHit = !!(m.toAccount && t.iban && acctEq(acctOf(t.iban), m.toAccount)); } catch (e) {}
+      const nmHit = !!(p.length >= 4 && cn.length >= 4 && (p.includes(cn) || cn.includes(p)) || nv && nv.key && nv.key === t.vendorKey || nm && window.rcSkHit && rcSkHit(t.vendorName, nm) ||
+        p.length >= 4 && cnB.length >= 4 && (p.includes(cnB) || cnB.includes(p)) || nvB && nvB.key && nvB.key === t.vendorKey);
+      let acHit = false; try { acHit = !!(acc && t.iban && acctEq(acctOf(t.iban), acc)); } catch (e) {}
+      /* اسم مقروء بخطأ حرف: يُقترح فقط ولا يُربط تلقائياً */
+      if (!nmHit && !acHit && window.nearName && (nearName(p, cn) || nearName(p, cnB))) { out.push({ t, strong: false, near: true }); return; }
       const hit = mode === 'iban' ? (nmHit && acHit) : (nmHit || acHit);
       if (hit) out.push({ t, strong: true });
       else if (nmHit || acHit || (cn.length < 4 && !m.toAccount)) out.push({ t, strong: false });
@@ -2918,11 +2924,12 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         (IB.last ? '<small>آخر سحب ' + ago(IB.last.t) + ': ' + IB.last.n + ' إيصال' + (IB.last.done ? ' — سُجّل ' + IB.last.done + ' تلقائياً' : '') + (IB.last.rev ? ' — ' + IB.last.rev + ' للمراجعة' : '') + (IB.last.dup ? ' — ' + IB.last.dup + ' مرفوع مسبقاً' : '') + '</small>' : '') + '</span>' +
         '<label class="ib-sw" title="الإيصالات المطابقة للطلب (المورد والمبلغ والفرع) تُسجّل وتوزّع على الفروع بدون ضغط «اعتماد»"><input type="checkbox" id="ibAuto"' + (auto() ? ' checked' : '') + '><span>اعتماد المطابق تلقائياً</span></label>' +
         '<button class="btn ghost sm" id="ibLog" type="button">سجل الجلب</button><button class="btn ghost sm" id="ibList" type="button">المجلدات ' + (IB.open ? '▴' : '▾') + '</button><button class="btn primary sm" id="ibPick" type="button">+ إضافة مجلد</button></div>' +
-        (IB.open ? '<div class="ib-list">' + D.map(function (d, i) { return '<div class="ib-row' + (d.exists ? '' : ' miss') + '"><span class="ib-p" dir="ltr" title="' + e2(d.path) + '">' + e2(d.path) + '</span><small>' + (d.exists ? (d.subs ? 'ومجلداته الفرعية (' + d.subs + ')' : '') : 'غير موجود') + '</small><button type="button" class="ib-x" data-ibx="' + i + '" aria-label="إزالة المجلد">×</button></div>'; }).join('') +
+        (IB.open ? '<div class="ib-list">' + D.map(function (d, i) { return '<div class="ib-row' + (d.exists ? '' : ' miss') + '"><span class="ib-p" dir="ltr" title="' + e2(d.path) + '">' + e2(d.path) + '</span><small>' + (d.exists ? (d.subs ? 'ومجلداته الفرعية (' + d.subs + ')' : '') : 'غير موجود') + '</small><select class="field sm ib-k" data-ibk="' + i + '" aria-label="نوع المجلد"><option value="">إيصالات الموردين والحوالات</option><option value="bill"' + (window.ibKind && ibKind(d.path) === 'bill' ? ' selected' : '') + '>إقامات وفواتير (اسم الملف عنوان)</option></select><button type="button" class="ib-x" data-ibx="' + i + '" aria-label="إزالة المجلد">×</button></div>'; }).join('') +
           '<div class="ib-note">يُسحب فقط ما يُحفظ بعد إضافة المجلد — الإيصالات السابقة فيه تبقى كما هي. يشمل المجلدات التي بداخله مباشرة (مثل مجلد لكل فرع). الإيصال يبقى في مجلده كما هو بعد التسجيل، ولا يُسحب مرة ثانية.</div><button class="btn ghost sm" id="ibOff" type="button">إيقاف السحب وإزالة كل المجلدات</button></div>' : '');
       $('#ibAuto').onchange = function () { try { localStorage.setItem(AUTO_K, this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? 'الإيصالات المطابقة تُسجّل تلقائياً' : 'الإيصالات تُسحب وتنتظر ضغطك «اعتماد وتسجيل»'); };
       $('#ibList').onclick = function () { IB.open = !IB.open; paint(); };
       $('#ibLog').onclick = logOpen;
+      host.querySelectorAll('[data-ibk]').forEach(function (s) { s.onchange = function () { var d = D[Number(s.dataset.ibk)]; if (!d || !window.ibKindSet) return; ibKindSet(d.path, s.value); toast(s.value === 'bill' ? 'المجلد صار للإقامات والفواتير — اسم الملف يصير عنوان الإيصال' : 'المجلد صار لإيصالات الموردين والحوالات'); }; });
       host.querySelectorAll('[data-ibx]').forEach(function (b) { b.onclick = async function () { var d = D[Number(b.dataset.ibx)]; if (!d) return; try { await nat('inboxRemove', d.path); } catch (e) {} await status(); toast('أُزيل المجلد من السحب التلقائي'); }; });
       var off = $('#ibOff'); off && (off.onclick = async function () { if (!off.dataset.ok) { off.dataset.ok = 1; off.textContent = 'تأكيد الإيقاف'; return; } try { await nat('inboxRemove', ''); } catch (e) {} IB.open = false; await status(); toast('أُوقف السحب التلقائي'); });
     }
@@ -3034,6 +3041,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
           continue;
         }
         IB.seen[k] = 1; batch.push(k);
+        try { if (window.ibFileKind && ibFileKind(f.path) === 'bill') { IB.billH = IB.billH || {}; IB.billH[x.hash] = ibTitle(f.path); } } catch (e) {}
         files.push(x.file); IB.path[x.hash] = fkey(f); IB.nk[fkey(f)] = f.key || ''; (IB.src[x.hash] = IB.src[x.hash] || []).push(f.path); hs[x.hash] = 1;
       }
       if (!files.length) { logSave(); return; }
@@ -3053,6 +3061,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         batch.forEach(function (k) { delete IB.seen[k]; });
         return;
       }
+      /* إيصالات مجلد الإقامات والفواتير: سداد فاتورة عنوانه اسم الملف، ولا تُطابق مع طلبات الموردين */
+      try { var bl = 0; mine.forEach(function (r) { if (IB.billH && IB.billH[r.hash] && r.status !== 'dup' && !r.result && window.billFromFolder && billFromFolder(r, IB.billH[r.hash])) bl++; }); if (bl) { autoMatch(); } } catch (e) {}
       /* اسم المستفيد يُقرأ من الإيصال قبل التسجيل التلقائي، حتى لا تُسجَّل الحوالة بلا اسم */
       try {
         if (typeof needsName === 'function' && typeof enrichNames === 'function' && mine.some(function (r) { try { return needsName(r); } catch (e) { return false; } })) {
@@ -3073,6 +3083,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
         if (direct) ok = ok.concat(mine.filter(function (r) { return r.status === 'none' && !r.result && !r.requestId && !r.incoming && r.fromB && r.amount > 0 && r.parsed; }));
         /* الإيداع الوارد لحساب فرع معروف (مثل إيداع الشبكات) ليس له طلب أصلاً: يُسجَّل مباشرة كبقية الإيصالات دون تعميد */
         ok = ok.concat(mine.filter(function (r) { return r.status === 'in' && !r.result && r.incoming && r.ownB && !r.otherB && r.amount > 0 && r.parsed && ok.indexOf(r) < 0; }));
+        ok = ok.concat(mine.filter(function (r) { return IB.billH && IB.billH[r.hash] && r.parsed && r.parsed.bill && !r.result && r.status !== 'dup' && r.fromB && r.amount > 0 && ok.indexOf(r) < 0; }));
         ok = ok.filter(function (r) { return !(window.rcOld && window.rcOld(r)); });
         done = await applyAuto(ok);
       }
@@ -6777,6 +6788,156 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     if (typeof window.liveRefresh !== 'function') return false;
     if (window.liveRefresh.__calm) return true;
     lr = window.liveRefresh; calm.__calm = 1; window.liveRefresh = calm; last = Date.now();
+    return true;
+  }
+  if (!hook()) var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 400);
+})();
+/* ===== أقسام سداد الفواتير: تصنيف الإيصال وعنوانه ومجلد الإقامات والفواتير ===== */
+(function () {
+  var SECS = ['الإقامات والجوازات', 'الاتصالات', 'الكهرباء والمياه', 'الإيجارات', 'المخالفات', 'التأمينات', 'سابر', 'مدد', 'مصاريف أخرى'];
+  var COL = ['#1F6FB2', '#7A4FB5', '#C27C0E', '#1F9D61', '#C0392B', '#0E8C8C', '#B5476B', '#2E7D32', '#5B6B84'];
+  var OLD = { 'كهرباء': 'الكهرباء والمياه', 'مياه': 'الكهرباء والمياه', 'اتصالات': 'الاتصالات', 'إيجار': 'الإيجارات', 'إقامة وجوازات': 'الإقامات والجوازات', 'رسوم حكومية': 'مصاريف أخرى', 'أخرى': 'مصاريف أخرى' };
+  /* رمز المفوتر في ملاحظات الراجحي (E#050-…) */
+  var CODE = { '050': 0, '002': 2, '138': 2, '004': 2, '044': 1, '001': 1, '153': 3, '060': 5, '130': 5, '144': 6 };
+  var KW = [
+    [7, /مداد|(^|\s)مدد(\s|$)|mudud|mudad/i],
+    [6, /سابر|saber|my business services/i],
+    [4, /مخالف/i],
+    [0, /إقام|اقام|جواز|تأشير|تاشير|خروج وعود|خروج نهائي|مكتب العمل|رخص[ةه]? عمل|المقابل المالي|خدمات المقيمين|مقيم|hrsd/i],
+    [5, /تأمين|تامين|gosi|bupa|بوبا|التعاونية|tawuniya|medgulf|malath|ملاذ|ولاء|takaful|تكافل/i],
+    [3, /إيجار|ايجار|اجار|(^|[^a-z])ejar([^a-z]|$)/i],
+    [2, /كهرب|(^|\s)(ال)?ماء|مياه|مرافق|marafiq|saudi energy|electric|national water|water/i],
+    [1, /جوال|(^|\s)نت(\s|$)|انترنت|إنترنت|اتصالات|(^|[^a-z])(stc|zain|mobily)([^a-z]|$)|موبايلي|زين/i]
+  ];
+  function secT(t) { t = String(t || ''); return SECS.indexOf(t) >= 0 ? t : OLD[t] || 'مصاريف أخرى'; }
+  function kw(s) { s = String(s || ''); for (var i = 0; i < KW.length; i++) if (KW[i][1].test(s)) return SECS[KW[i][0]]; return ''; }
+  function code(n) { var m = /E#\s*(\d{3})-/.exec(String(n || '')); return m && CODE[m[1]] != null ? SECS[CODE[m[1]]] : ''; }
+  /* مدفوعات حكومية (سداد): «003-…-…/- E» */
+  function moi(n, d) {
+    var m = /^\s*(\d{3})-\d{6,}-\d{6,}\s*\/?\s*-?\s*E?\s*$/.exec(String(n || '').replace(/[‎‏‪-‮]/g, ''));
+    if (!m && !/مدفوعات\s*س\s*داد|مدفوعات سداد/.test(String(d || ''))) return null;
+    var c = m ? m[1] : '';
+    return c === '040' ? SECS[4] : c === '003' ? SECS[0] : '';
+  }
+  /* القسم: ما اختاره المستخدم أولاً، ثم عنوانه، ثم رمز المفوتر، ثم تفاصيل البنك */
+  function classify(o) {
+    return kw(o.title) || code(o.notes) || kw(o.biller) || moi(o.notes, o.details) || kw(o.details) || kw(o.notes) || '';
+  }
+  window.billSecT = secT;
+  window.billSecs = function () { return SECS.slice(); };
+  window.billSec = function (m) {
+    if (!m) return SECS[8];
+    if (SECS.indexOf(m.billType) >= 0) return m.billType;
+    return classify({ title: m.billTitle || m.toName, notes: m.bankNotes, details: m.details }) || secT(m.billType);
+  };
+  /* إيصال سداد: يُعرف من شكل ملاحظات البنك أو تفاصيله، ولا يُعتمد على كلمة عامة */
+  window.billDetect = function (t) {
+    if (!t || t.incoming) return;
+    var n = String(t.notes || ''), d = String(t.details || ''), sh = String(t.shortName || '').trim();
+    var isB = t.bill || /E#\s*\d{3}-\d{6,}/.test(n) || moi(n, d) !== null || /mudud-payroll|mudad-payroll/i.test(n) || /فواتير نظام سداد|مدفوعات\s*س\s*داد|رواتب.{0,12}مداد|مداد/.test(d) || !!t.biller;
+    if (!isB) return;
+    t.bill = true;
+    if (!t.billTitle && sh) { t.billTitle = sh.slice(0, 80); t.billSrc = 'b'; }
+    var s = classify({ title: t.billTitle, notes: n, biller: t.biller, details: d });
+    t.billType = s || secT(t.billType);
+  };
+  /* عنوان الفاتورة في الحوالات */
+  window.billCell = function (m) {
+    var FI = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>';
+    var BI = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10h18M5 10v10M19 10v10M12 10v10M2 21h20M12 3l9 5H3z"/></svg>';
+    var t = String(m.billTitle || '').trim(), nm = '';
+    try { nm = cleanAr(m.toName || '').replace(/\?/g, '').trim(); } catch (e) {}
+    var lab = t || nm || 'جهة مفوترة';
+    var src = t ? (m.billSrc === 'f' ? FI + 'من اسم الملف' : BI + 'الاسم المختصر في البنك') : '';
+    return '<b>' + esc(lab) + '</b>' + (src ? '<div class="off bl-src">' + src + '</div>' : '') + (m.toAccount && !t ? '<div class="mono off" style="font-size:11px">' + esc(m.toAccount) + '</div>' : '');
+  };
+  /* قراءة «الاسم المختصر» و«اسم المفوتر» من إيصالات الراجحي النصية */
+  try {
+    if (typeof RC_LABELS !== 'undefined' && !RC_LABELS.some(function (x) { return x[0] === 'shortName'; })) {
+      RC_LABELS.push(['shortName', /^الاسم المختصر\s*:?$/], ['biller', /^اسم المفوتر\s*:?$/]);
+    }
+    if (typeof window.finishReceipt === 'function' && !window.finishReceipt.__bl) {
+      var fr0 = window.finishReceipt;
+      window.finishReceipt = function (t, n) {
+        var a = fr0.apply(this, arguments);
+        try { if (t && t.shortName) a.shortName = String(t.shortName).trim(); if (t && t.biller) a.biller = String(t.biller).trim(); } catch (e) {}
+        return a;
+      };
+      window.finishReceipt.__bl = 1;
+    }
+  } catch (e) {}
+  /* نوع مجلد السحب: «bill» = إقامات وفواتير (اسم الملف عنوان) — محفوظ على هذا الكمبيوتر */
+  var KK = 'tamm_ib_kind';
+  function kinds() { try { var o = JSON.parse(localStorage.getItem(KK) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+  function norm(p) { return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(); }
+  window.ibKind = function (dir) { return kinds()[norm(dir)] === 'bill' ? 'bill' : ''; };
+  window.ibKindSet = function (dir, k) { var o = kinds(); if (k === 'bill') o[norm(dir)] = 'bill'; else delete o[norm(dir)]; try { localStorage.setItem(KK, JSON.stringify(o)); } catch (e) {} };
+  window.ibFileKind = function (path) {
+    var p = norm(path), o = kinds(), best = '';
+    Object.keys(o).forEach(function (d) { if (o[d] === 'bill' && p.indexOf(d + '\\') === 0 && d.length > best.length) best = d; });
+    return best ? 'bill' : '';
+  };
+  window.ibTitle = function (path) {
+    var s = String(path || ''), k = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+    s = k >= 0 ? s.slice(k + 1) : s;
+    for (var i = 0; i < 3; i++) s = s.replace(/\.(pdf\d*|jpe?g|png|webp|heic)$/i, '');
+    return s.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  };
+  /* إيصال من مجلد الإقامات والفواتير: سداد دائماً، وعنوانه اسم الملف */
+  window.billFromFolder = function (r, title) {
+    var p = r && r.parsed; if (!p || p.incoming) return false;
+    p.bill = true; p.billTitle = title; p.billSrc = 'f'; p._nb = 1;
+    var s = classify({ title: title, notes: p.notes, biller: p.biller, details: p.details });
+    p.billType = s || secT(p.billType);
+    r.requestId = ''; r.why = []; r.force = false;
+    return true;
+  };
+  /* شاشة سداد الفواتير: بطاقة لكل قسم، والجدول مقسّم بعناوين ملوّنة */
+  var CSS = '.bl-secs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:6px 0 16px}' +
+    '.bl-sec{text-align:right;border:1.5px solid var(--line,#dbe2ea);background:var(--card,#fff);color:inherit;border-radius:14px;padding:11px 13px;font:inherit;cursor:pointer;min-width:0}' +
+    '.bl-sec .k{font-size:13px;font-weight:700;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.bl-sec .k i{width:9px;height:9px;border-radius:50%;flex:none}.bl-sec .v{font-size:17px;font-weight:800;margin-top:6px}.bl-sec .s{font-size:11.5px;opacity:.7;margin-top:2px}' +
+    '.bl-sec.on{background:#0f1e36;border-color:#0f1e36;color:#fff}.bl-sec.z{opacity:.55}' +
+    '.bl-h td{color:#fff;font-weight:700;padding:10px 16px!important;font-size:14px}.bl-h .n{float:left;font-weight:600;font-size:12.5px}' +
+    '.bl-src{font-size:11px;display:flex;gap:4px;align-items:center}#mList select[data-mkind]{min-width:200px}.ib-row .ib-k{width:auto;flex:none;max-width:250px;min-height:0;padding:4px 8px;font-size:12.5px;border-radius:7px}' +
+    '@media (max-width:720px){.bl-secs{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+  try { var st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st); } catch (e) {}
+  function decorate() {
+    var t = S.mv; if (!t || t.cat !== 'bill' || !t.list) return;
+    var bt = $('#mBT'); bt && bt.remove();
+    var stats = $('#mStats');
+    if (stats) {
+      var b0 = t.btype, all = []; t.btype = ''; try { all = movesFiltered(); } catch (e) {} t.btype = b0;
+      var sum = function (l) { return l.reduce(function (a, m) { return a + (Number(m.amount) || 0); }, 0); };
+      var by = SECS.map(function (s) { return all.filter(function (m) { return billSec(m) === s; }); });
+      var chip = function (k, l, v, c, col) { return '<button type="button" class="bl-sec' + (k === (t.btype || '') ? ' on' : '') + (c ? '' : ' z') + '" data-blsec="' + esc(k) + '"><div class="k">' + (col ? '<i style="background:' + col + '"></i>' : '') + esc(l) + '</div><div class="v num">' + money(v) + '</div><div class="s num">' + c + ' عملية</div></button>'; };
+      stats.className = 'bl-secs';
+      stats.innerHTML = chip('', 'الكل', sum(all), all.length, '') + SECS.map(function (s, i) { return chip(s, s, sum(by[i]), by[i].length, COL[i]); }).join('');
+      stats.querySelectorAll('[data-blsec]').forEach(function (b) { b.onclick = function () { t.btype = b.dataset.blsec; drawMoves(); }; });
+    }
+    var box = $('#mList'), tb = box && box.querySelector('tbody'); if (!tb) return;
+    var ths = Array.from(box.querySelectorAll('thead th')), ci = ths.findIndex(function (h) { return h.textContent.trim() === 'المستفيد'; });
+    ci >= 0 && (ths[ci].textContent = 'العنوان');
+    var map = {}; (t.list || []).forEach(function (m) { map[m.id] = m; });
+    var rows = Array.from(tb.children).filter(function (tr) { var c = tr.querySelector('td.mono'); return c && map[c.textContent.trim()]; });
+    if (!rows.length) return;
+    var g = SECS.map(function () { return []; });
+    rows.forEach(function (tr) { var m = map[tr.querySelector('td.mono').textContent.trim()]; g[SECS.indexOf(billSec(m))].push([tr, m]); });
+    Array.from(tb.children).forEach(function (tr) { if (tr.classList.contains('mv-day')) tr.remove(); });
+    var cols = ths.length;
+    g.forEach(function (l, i) {
+      if (!l.length) return;
+      var h = document.createElement('tr'); h.className = 'bl-h';
+      h.innerHTML = '<td colspan="' + cols + '" style="background:' + COL[i] + '">' + esc(SECS[i]) + '<span class="n num">' + l.length + ' عملية · ' + money(l.reduce(function (a, x) { return a + (Number(x[1].amount) || 0); }, 0)) + ' ر.س</span></td>';
+      tb.appendChild(h); l.forEach(function (x) { tb.appendChild(x[0]); });
+    });
+  }
+  function hook() {
+    if (typeof window.drawMoves !== 'function') return false;
+    if (window.drawMoves.__bl) return true;
+    var d0 = window.drawMoves;
+    window.drawMoves = function () { var r = d0.apply(this, arguments); try { decorate(); } catch (e) {} return r; };
+    window.drawMoves.__bl = 1;
     return true;
   }
   if (!hook()) var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 400);

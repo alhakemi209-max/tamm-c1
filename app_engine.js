@@ -1347,7 +1347,11 @@ API_FNS.proInfo = 1; API_FNS.proSet = 1;
     try {
       const ls = G.localStorage; if (!ls) return '';
       let d = ls.getItem('tamm_dev');
-      if (!d) { d = 'D' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); ls.setItem('tamm_dev', d); }
+      if (!d) {
+        try { const b = new Uint8Array(16); G.crypto.getRandomValues(b); d = 'D' + Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''); }
+        catch (x) { d = 'D' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12); }
+        ls.setItem('tamm_dev', d);
+      }
       return d;
     } catch (x) { return ''; }
   }
@@ -1357,27 +1361,57 @@ API_FNS.proInfo = 1; API_FNS.proSet = 1;
   G.devKey_ = function (u) { return 'DEV_' + String(u || '').replace(/[^A-Za-z0-9._\-@]/g, '_'); };
   G.devGet_ = function (u) { try { const o = JSON.parse(TAMM.props[devKey_(u)] || '[]'); return Array.isArray(o) ? o : []; } catch (x) { return []; } };
   G.devReqs_ = function () { try { const o = JSON.parse(TAMM.props.DEV_REQ || '[]'); return Array.isArray(o) ? o : []; } catch (x) { return []; } };
+  /* معرّف الجهاز لا يُحفظ في البيانات المتزامنة، تُحفظ بصمته فقط حتى لا يُنسخ ويُنتحل */
+  G.devHash_ = function (u, id) { return 'h' + hex_(sha256Bytes_(('tamm-dev|' + u + '|' + id).split('').map(function (c) { return c.charCodeAt(0) & 255; }))).slice(0, 40); };
+  G.devMigrate_ = function (u) {
+    const l = devGet_(u); let ch = false;
+    l.forEach(function (d) { if (d && d.id && String(d.id).charAt(0) !== 'h') { d.id = devHash_(u, d.id); ch = true; } });
+    if (ch) TAMM.kvSet('props', devKey_(u), JSON.stringify(l));
+    return l;
+  };
+  let dvC = { k: '', v: null };
+  function devOk_(u, id) {
+    const raw = TAMM.props[devKey_(u)] || '';
+    if (!raw) return true;
+    if (dvC.k !== u + '|' + raw) { let l = []; try { l = JSON.parse(raw); } catch (x) {} dvC = { k: u + '|' + raw, v: Array.isArray(l) ? l : [] }; }
+    if (!dvC.v.length) return true;
+    const h = devHash_(u, id);
+    return dvC.v.some(function (d) { return d && (d.id === h || d.id === id); });
+  }
   const lg0 = G.login;
   G.login = function () {
     const r = lg0.apply(this, arguments);
     try {
       if (!pro_().devAppr || !r || !r.user || r.user.role === 'admin') return r;
       const id = devId_(); if (!id) return r;
-      const u = r.user.username, list = devGet_(u);
-      if (!list.length) { TAMM.kvSet('props', devKey_(u), JSON.stringify([{ id: id, n: devName_(), at: now_() }])); return r; }
-      if (list.some(function (d) { return d.id === id; })) return r;
-      const q = devReqs_().filter(function (x) { return !(x.u === u && x.id === id); });
-      q.push({ u: u, name: r.user.fullName, id: id, n: devName_(), at: now_() });
+      const u = r.user.username, h = devHash_(u, id), list = devMigrate_(u);
+      if (!list.length) { TAMM.kvSet('props', devKey_(u), JSON.stringify([{ id: h, n: devName_(), at: now_() }])); return r; }
+      if (list.some(function (d) { return d.id === h; })) return r;
+      const q = devReqs_().filter(function (x) { return !(x.u === u && (x.id === h || x.id === id)); });
+      q.push({ u: u, name: r.user.fullName, id: h, n: devName_(), at: now_() });
       TAMM.kvSet('props', 'DEV_REQ', JSON.stringify(q.slice(-50)));
       try { sessDrop_(r.token); } catch (x) {}
       try { log_({ username: u }, '', 'دخول من جهاز جديد', devName_() + ' — بانتظار موافقة مدير النظام'); } catch (x) {}
     } catch (x) { return r; }
     throw new Error('هذا جهاز جديد لحسابك — أُرسل طلب موافقة لمدير النظام. حاول الدخول بعد موافقته.');
   };
+  /* الجهاز الذي أُزيل اعتماده تنتهي جلسته المفتوحة */
+  const au0 = G.auth_;
+  G.auth_ = function (e) {
+    const a = au0.apply(this, arguments);
+    try {
+      if (a && a.role !== 'admin' && pro_().devAppr) {
+        const id = devId_();
+        if (id && !devOk_(a.username, id)) { try { sessDrop_(e); } catch (x) {} throw new Error('SESSION'); }
+      }
+    } catch (x) { if (x && x.message === 'SESSION') throw x; }
+    return a;
+  };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 function devList(e) {
   auth_(e, ['admin']);
+  try { rows_('users').forEach(function (u) { devMigrate_(u.username); }); const q = devReqs_(); let ch = false; q.forEach(function (x) { if (x && x.id && String(x.id).charAt(0) !== 'h') { x.id = devHash_(x.u, x.id); ch = true; } }); if (ch) TAMM.kvSet('props', 'DEV_REQ', JSON.stringify(q)); } catch (x) {}
   const users = rows_('users'), out = users.filter(function (u) { return devGet_(u.username).length; }).map(function (u) { return { u: u.username, name: u.fullName, devices: devGet_(u.username) }; });
   return { on: pro_().devAppr, pending: devReqs_(), users: out };
 }
