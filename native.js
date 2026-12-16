@@ -178,6 +178,8 @@ window.tammEntK = function () { var e = tammEnt(); return e ? e + '~' : ''; };
       Object.defineProperty(navigator, 'share', {
         configurable: true, value: function (d) {
           if (!isApp()) return oShare ? oShare(d) : Promise.reject(new Error('المشاركة غير متاحة.'));
+          var fs = (d && d.files) || [];
+          if (fs.length > 1 && window.__tammCaps && window.__tammCaps.shareMulti) return Promise.all([].map.call(fs, function (x) { return blobB64(x).then(function (b) { return { n: x.name || 'file', m: x.type || 'application/octet-stream', b: b }; }); })).then(function (l) { return native('shareFiles', JSON.stringify(l), String(d.text || '')); });
           var f = d && d.files && d.files[0];
           if (!f) return Promise.reject(new Error('المشاركة غير متاحة.'));
           return blobB64(f).then(function (b) { return native('shareFile', f.name || 'file', f.type || 'application/octet-stream', b, String(d.text || '')); });
@@ -7079,4 +7081,247 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   new MutationObserver(function () { clearTimeout(t); t = setTimeout(function () { try { ensureBtn(); ensureCard(); } catch (e) {} }, 40); }).observe(document.body, { childList: true, subtree: true });
   try { window.matchMedia && matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintBtn); } catch (e) {}
   setTimeout(function () { try { ensureBtn(); ensureCard(); } catch (e) {} }, 300);
+})();
+/* ===== حماية من التحويل المكرر: المحوَّل لا يظهر في نشطة المسؤول ولا في ملفاته ===== */
+(function () {
+  var DONE = {};
+  function st() { try { return ST(); } catch (e) { return {}; } }
+  function off() { try { return typeof isOfficer === 'function' && isOfficer(); } catch (e) { return false; } }
+  function f() { try { return (S.f && S.f.st) || ''; } catch (e) { return ''; } }
+  function done(t) { var s = st(); return !!t && (t.status === s.PAID || t.status === s.DONE); }
+  function explicit() { var s = st(), k = f(); return k === s.PAID || k === s.DONE || k === 'month' || k === 'all'; }
+  function wrapM() {
+    if (DONE.m) return true; if (typeof window.matchSt !== 'function') return false;
+    var oM = window.matchSt;
+    window.matchSt = function (t, e) { if (e === 'active' && off() && t && t.status === st().PAID) return false; return oM.apply(this, arguments); };
+    DONE.m = 1; return true;
+  }
+  function guard(name) {
+    if (DONE[name]) return true; var o = window[name]; if (typeof o !== 'function') return false;
+    window[name] = function (list) {
+      var a = arguments;
+      if (off() && Array.isArray(list) && !explicit()) {
+        var keep = list.filter(function (t) { return !done(t); }), n = list.length - keep.length;
+        if (n && keep.length) {
+          a = Array.prototype.slice.call(arguments); a[0] = keep;
+          try { toast('استُبعد ' + n + ' طلب محوَّل مسبقاً من الملف'); } catch (e) {}
+        }
+      }
+      return o.apply(this, a);
+    };
+    DONE[name] = 1; return true;
+  }
+  function all() { var a = wrapM(), b = guard('exportPdf'), c = guard('exportTransfers'); return a && b && c; }
+  if (!all()) { var n = 0, iv = setInterval(function () { if (all() || ++n > 200) clearInterval(iv); }, 100); }
+})();
+/* ===== إرسال متعدد للإيصالات عبر واتساب: تحديد عدة إيصالات وإرسالها لكل مورد دفعة واحدة ===== */
+(function () {
+  var CSS = '#msBtn.on{border-color:#0b1f3a;color:#0b1f3a;font-weight:800;box-shadow:inset 0 0 0 1px #0b1f3a}' +
+    '.ms-ck{width:22px;height:22px;border-radius:50%;border:2px solid #9aa6ba;display:inline-flex;align-items:center;justify-content:center;flex:none;background:var(--surface,#fff);cursor:pointer;vertical-align:middle}' +
+    '.ms-ck.on{background:#16a34a;border-color:#16a34a}.ms-ck.on::after{content:"";width:5px;height:10px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg) translate(-1px,-1px)}' +
+    '.ms-ck.off{visibility:hidden}' +
+    'td.ms-td{width:34px;text-align:center}' +
+    'html.mson tr.ms-on{background:rgba(22,163,74,.08)!important}html.mson tr.ms-on td{background:transparent!important}' +
+    '.mvc-h .ms-ck{margin-inline-end:2px}' +
+    '.ms-top{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line,#e5e9f0);border-radius:12px;margin:6px 0;font-size:13px;font-weight:700;background:var(--surface,#fff);cursor:pointer}' +
+    '.ms-top small{font-weight:500;color:var(--ink-3,#64748b);margin-inline-start:auto}' +
+    '.ms-bar{position:fixed;z-index:44;left:50%;transform:translateX(-50%);bottom:18px;width:min(560px,calc(100% - 20px));background:#0b1f3a;color:#fff;border-radius:16px;padding:9px 10px 9px 12px;display:flex;align-items:center;gap:8px;box-shadow:0 10px 26px rgba(11,31,58,.35)}' +
+    '.ms-bar .t{flex:1;min-width:0;line-height:1.35}.ms-bar .t b{font-size:13.5px}.ms-bar .t small{display:block;font-size:11px;color:#b9c7dd}' +
+    '.ms-bar .go{background:#16a34a;color:#fff;border:0;border-radius:11px;height:36px;padding:0 13px;font:inherit;font-size:13px;font-weight:800;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}' +
+    '.ms-bar .go[disabled]{opacity:.5}.ms-bar .x{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:10px;width:34px;height:36px;font-size:16px;cursor:pointer}' +
+    '@media (max-width:720px){.ms-bar{bottom:calc(var(--tsb,0px) + 66px)}html.navglass .ms-bar{bottom:calc(var(--tgb,6px) + 72px)}}' +
+    '.ms-v{display:flex;align-items:center;gap:10px;padding:10px 2px;border-top:1px solid var(--line,#edf0f5)}' +
+    '.ms-v .n{flex:1;min-width:0}.ms-v .n b{display:block;font-size:13.5px}.ms-v .n small{font-size:11.5px;color:var(--ink-3,#64748b)}' +
+    '.ms-v .s{border:0;border-radius:10px;height:34px;padding:0 12px;font:inherit;font-size:12.5px;font-weight:800;background:#16a34a;color:#fff;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}' +
+    '.ms-v .s.ok{background:#e8f6ee;color:#15803d}' +
+    '@media (max-width:720px){td.ms-td,th.ms-td{display:none!important}html.mson .mvc-h .mvc-i{display:none!important}}' +
+    'html.mson .chat-fab,html.mson .ai-fab{display:none!important}body:has(#modal:not([hidden])) .ms-bar{display:none!important}' +
+    '.ms-one{margin-top:10px;width:100%}.ms-tip{margin-top:8px;font-size:11.5px;color:var(--ink-3,#64748b);text-align:center}';
+  var SEND = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>';
+  var M = { on: false, sel: {}, sent: {} };
+  function h(t) { try { return esc(t); } catch (e) { return String(t == null ? '' : t); } }
+  function mn(v) { try { return money(v); } catch (e) { return String(v); } }
+  function ok() { try { return S.view === 'moves' && S.mv && S.mv.list; } catch (e) { return false; } }
+  function mvById(id) { try { return (S.mv.list || []).find(function (m) { return m.id === id; }); } catch (e) { return null; } }
+  function sendable(m) { try { return !!m && !!mvWaState(m) && canSendMv(m); } catch (e) { return false; } }
+  function rowId(r) { var b = r.querySelector('[data-mwa]') || r.querySelector('[data-mf]'); return b ? (b.dataset.mwa || b.dataset.mf) : ''; }
+  function selIds() { return Object.keys(M.sel).filter(function (k) { return M.sel[k]; }); }
+  function phone() { try { return IS_PHONE; } catch (e) { return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent); } }
+  function inApp() { try { return !!window.flutter_inappwebview; } catch (e) { return false; } }
+  function multiOk() { try { return !inApp() || !!(window.__tammCaps && window.__tammCaps.shareMulti); } catch (e) { return false; } }
+
+  /* بيانات الإرسال لكل إيصال: نفس ما يستعمله زر واتساب المفرد */
+  function spec(m) {
+    var r = null; try { r = mvReq(m); } catch (e) {}
+    if (r) {
+      var v = null; try { v = vendorOfT(r); } catch (e) {}
+      return { mid: m.id, id: r.id, kind: 't', vendorName: r.vendorName, amount: r.paidAmount || netOf(r), date: r.transferDate, ref: r.bankRef, inv: r.invoiceRef, branch: r.branch,
+        phone: r.receiptSentTo || (v && v.phone) || '', fileFn: 'getFile', fileArgs: [r.id, 'receipt'],
+        mark: async function (a) { var s = await call('markReceiptSent', S.token, r.id, a), i = S.data.findIndex(function (u) { return u.id === r.id; }); if (i >= 0) S.data[i] = Object.assign(S.data[i], s); if (v && a) v.phone = waPhone(a); } };
+    }
+    var e = null; try { e = vendorByAcct(m.toAccount, '', m.toName); } catch (x) {}
+    return { mid: m.id, id: m.id, kind: 'm', vendorName: (e && e.name) || cleanAr(m.toName).replace(/\?/g, '').trim() || 'المستفيد', amount: m.amount, date: m.date, ref: m.bankRef, branch: m.fromBranch,
+      phone: m.waTo || (e && e.phone) || '', fileFn: 'getMovementFile', fileArgs: [m.id],
+      mark: async function (a) { var i = await call('markMovementSent', S.token, m.id, a); Object.assign(m, i); if (e && a) e.phone = waPhone(a); } };
+  }
+  function key(s) { try { return nameKey(s.vendorName); } catch (e) { return String(s.vendorName || '').trim(); } }
+  function groups(ids) {
+    var g = [], by = {};
+    ids.forEach(function (id) { var m = mvById(id); if (!sendable(m)) return; var s = spec(m), k = key(s); if (!by[k]) { by[k] = { k: k, name: s.vendorName, list: [] }; g.push(by[k]); } by[k].list.push(s); });
+    g.forEach(function (x) { x.total = x.list.reduce(function (a, s) { return a + (Number(s.amount) || 0); }, 0); x.phone = (x.list.find(function (s) { return s.phone; }) || {}).phone || ''; });
+    return g;
+  }
+  function cnt(n) { return n === 1 ? 'إيصال بنكي' : n === 2 ? 'إيصالان بنكيان' : n <= 10 ? n + ' إيصالات بنكية' : n + ' إيصالاً بنكياً'; }
+  function cntT(n) { return n === 1 ? 'إيصال واحد' : n === 2 ? 'إيصالين' : n <= 10 ? n + ' إيصالات' : n + ' إيصالاً'; }
+  function cntSel(n) { return n === 1 ? 'إيصال واحد محدد' : n === 2 ? 'إيصالان محددان' : n <= 10 ? n + ' إيصالات محددة' : n + ' إيصالاً محدداً'; }
+  function cntS(n) { return n === 1 ? 'إيصال واحد' : n === 2 ? 'إيصالان' : n <= 10 ? n + ' إيصالات' : n + ' إيصالاً'; }
+  function msgFor(list, many) {
+    if (list.length === 1 && !many) return waMsg(list[0]);
+    var tot = list.reduce(function (a, s) { return a + (Number(s.amount) || 0); }, 0);
+    var brs = list.map(function (s) { return s.branch; }).filter(function (b, i, a) { return b && a.indexOf(b) === i; });
+    var co = [(S.settings && S.settings.companyName) || '', brs.length === 1 ? brs[0] : ''].filter(Boolean).join(' — ');
+    var lines = list.map(function (s) {
+      var ref = s.ref && !/\s|statement|\.pdf|\.jpe?g|\.png|\d{4}-\d{2}-\d{2}T/i.test(s.ref) && String(s.ref).length <= 40;
+      return '• ' + (many ? s.vendorName + ': ' : '') + mn(s.amount) + ' ريال' + (s.date ? ' بتاريخ ' + waDate(s.date) : '') + (ref ? ' — مرجع ' + s.ref : '') + (s.inv ? ' — فاتورة ' + s.inv : '');
+    });
+    var p = ''; try { p = myPhoneLine(); } catch (e) {}
+    return 'السلام عليكم ورحمة الله\nمرفق إليكم ' + cnt(list.length) + ' بإجمالي ' + mn(tot) + ' ريال' + (co ? '\nمن ' + co : '') + '\n' + lines.join('\n') + p;
+  }
+
+  /* نافذة الإرسال لمجموعة: الرسالة أولاً ثم الإيصالات */
+  function sendGroup(g, back) {
+    var list = g.list, many = !!g.many, msg = msgFor(list, many), ph = many ? '' : waPhone(g.phone || ''), okPh = /^9665\d{8}$/.test(ph);
+    var link = 'https://wa.me/' + (okPh ? ph : '') + '?text=' + encodeURIComponent(msg), isPh = phone(), files = null, err = null, marked = false;
+    try { navigator.clipboard && navigator.clipboard.writeText(msg).catch(function () {}); } catch (e) {}
+    openModal('<div class="sh-head"><div><h3>إرسال ' + cntT(list.length) + '</h3><div class="m">' + h(g.name) + ' · ' + mn(g.total) + ' ر.س</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body"><div class="note info ws-msg" style="white-space:pre-line;font-size:13px">' + h(msg) + '</div>' +
+      '<div class="ws-steps"><button class="btn primary" id="msM" type="button"><span class="ws-n">1</span>إرسال الرسالة في واتساب</button>' +
+      '<button class="btn primary" id="msF" type="button"><span class="ws-n">2</span>' + (isPh ? 'إرسال الإيصالات (' + list.length + ')' : 'تنزيل الإيصالات لإرفاقها (' + list.length + ')') + '</button></div>' +
+      '<div class="hint" id="msH">' + (okPh ? 'تُفتح محادثة المورد والرسالة مكتوبة جاهزة — اضغط إرسال، ثم ارجع هنا للخطوة 2.' : 'اختر المحادثة من واتساب والرسالة مكتوبة جاهزة، ثم ارجع هنا للخطوة 2.') + '</div>' +
+      '<div class="acts">' + (back ? '<button class="btn ghost" id="msBk" type="button">رجوع للقائمة</button>' : '') + '<button class="btn ghost" data-close type="button">إغلاق</button></div></div>', true);
+    /* تجهيز الملفات مبكراً حتى تبقى المشاركة مرتبطة بالضغطة */
+    var prep = (async function () {
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var hh = document.getElementById('msH'); if (hh && !files) hh.dataset.p = (i + 1) + '/' + list.length;
+        out.push(await waFile(list[i]));
+      }
+      var seen = {};
+      out = out.map(function (f) { var n = f.name, k = n.toLowerCase(); if (!seen[k]) { seen[k] = 1; return f; } var c = ++seen[k], d = n.lastIndexOf('.'), nn = d > 0 ? n.slice(0, d) + ' ' + c + n.slice(d) : n + ' ' + c; return new File([f], nn, { type: f.type }); });
+      files = out; return out;
+    })().catch(function (e) { err = e; });
+    var bk = document.getElementById('msBk'); if (bk) bk.onclick = function () { back(); };
+    document.getElementById('msM').onclick = function () { try { var w = window.open(link, '_blank'); if (w) try { w.opener = null; } catch (e) {} } catch (e) {} this.classList.add('ok'); };
+    var idx = 0;
+    async function markAll() {
+      if (marked) return; marked = true;
+      for (var i = 0; i < list.length; i++) { try { await list[i].mark(okPh ? ph : ''); } catch (e) {} }
+      list.forEach(function (s) { M.sent[s.mid] = 1; delete M.sel[s.mid]; });
+      g.done = true;
+      try { drawMoves(); } catch (e) {}
+    }
+    document.getElementById('msF').onclick = async function () {
+      var b = this, hh = document.getElementById('msH');
+      if (!files) { busy(b, true, 'جارٍ تجهيز الإيصالات…'); await prep; busy(b, false); }
+      if (err || !files) { toast((err && err.message) || 'تعذّر تجهيز الإيصالات', true); return; }
+      if (isPh && navigator.canShare && navigator.canShare({ files: files })) {
+        if (files.length > 1 && !multiOk()) {
+          /* نسخة التطبيق القديمة: إيصال بعد إيصال */
+          try { await navigator.share({ files: [files[idx]], text: idx === 0 ? msg : '' }); } catch (e) { if (e && e.name === 'AbortError') return; }
+          idx++;
+          if (idx < files.length) { b.innerHTML = '<span class="ws-n">2</span>الإيصال التالي (' + (idx + 1) + '/' + files.length + ')'; if (hh) hh.textContent = 'أُرسل ' + idx + ' من ' + files.length + ' — اضغط للإيصال التالي.'; return; }
+        } else {
+          try { await navigator.share({ files: files, text: msg }); } catch (e) { if (e && e.name === 'AbortError') return; files.forEach(saveFile); }
+        }
+      } else {
+        files.forEach(function (f, i) { setTimeout(function () { saveFile(f); }, i * 350); });
+        if (hh) hh.textContent = 'نُزّلت ' + cntS(files.length) + ' على جهازك — اسحبها إلى المحادثة في واتساب أو أرفقها بزر المشبك.';
+      }
+      b.classList.add('ok'); await markAll();
+      toast('تم إرسال ' + cntT(list.length) + ' ✓');
+      if (back) setTimeout(back, 700);
+      else setTimeout(function () { try { closeModal(); } catch (e) {} stop(); }, 900);
+    };
+  }
+  function sheet(gs) {
+    var all = gs.reduce(function (a, g) { return a.concat(g.list); }, []), tot = all.reduce(function (a, s) { return a + (Number(s.amount) || 0); }, 0);
+    var left = gs.filter(function (g) { return !g.done; }).length;
+    if (!left) { try { closeModal(); } catch (e) {} stop(); toast('أُرسلت كل الإيصالات المحددة ✓'); return; }
+    openModal('<div class="sh-head"><div><h3>إرسال ' + cntT(all.length) + '</h3><div class="m">كل مورد تُرسل له إيصالاته في محادثة واحدة</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body">' + gs.map(function (g, i) {
+        return '<div class="ms-v"><div class="n"><b>' + h(g.name) + '</b><small>' + cntS(g.list.length) + ' · ' + mn(g.total) + ' ر.س</small></div>' +
+          (g.done ? '<span class="s ok">✓ أُرسل</span>' : '<button class="s" type="button" data-msg="' + i + '">' + SEND + 'إرسال</button>') + '</div>';
+      }).join('') +
+      '<button class="btn ghost ms-one" id="msOne" type="button">إرسال الكل في محادثة واحدة</button><div class="ms-tip">بعد كل إرسال ترجع هنا وتضغط المورد التالي</div></div>', true);
+    var back = function () { sheet(gs); };
+    [].forEach.call(document.querySelectorAll('[data-msg]'), function (b) { b.onclick = function () { sendGroup(gs[Number(b.dataset.msg)], back); }; });
+    document.getElementById('msOne').onclick = function () {
+      var one = { name: gs.length + ' موردين', many: true, list: all.filter(function (s) { return !M.sent[s.mid]; }), total: 0 };
+      one.total = one.list.reduce(function (a, s) { return a + (Number(s.amount) || 0); }, 0);
+      if (!one.list.length) return;
+      sendGroup(one, function () { gs.forEach(function (g) { if (g.list.every(function (s) { return M.sent[s.mid]; })) g.done = true; }); sheet(gs); });
+    };
+  }
+  function go() {
+    var gs = groups(selIds()); if (!gs.length) return toast('حدّد إيصالاً واحداً على الأقل', true);
+    if (gs.length === 1) sendGroup(gs[0]); else sheet(gs);
+  }
+
+  /* وضع التحديد في شاشة الحوالات */
+  function stop() { M.on = false; M.sel = {}; document.documentElement.classList.remove('mson'); try { drawMoves(); } catch (e) {} decorate(); }
+  function bar() {
+    var b = document.getElementById('msBar'), ids = selIds();
+    if (!M.on || !ok()) { if (b) b.remove(); return; }
+    var gs = groups(ids), tot = gs.reduce(function (a, g) { return a + g.total; }, 0), n = gs.reduce(function (a, g) { return a + g.list.length; }, 0);
+    if (!b) { b = document.createElement('div'); b.id = 'msBar'; b.className = 'ms-bar'; document.body.appendChild(b); }
+    b.innerHTML = '<button class="x" type="button" aria-label="إلغاء التحديد">✕</button><div class="t"><b>' + (n ? cntSel(n) : 'حدّد الإيصالات') + '</b><small>' + (n ? (gs.length === 1 ? 'مورد واحد' : gs.length === 2 ? 'موردان' : gs.length + ' موردين') + ' · ' + mn(tot) + ' ر.س' : 'اضغط الدائرة جنب الإيصال') + '</small></div>' +
+      '<button class="go" type="button"' + (n ? '' : ' disabled') + '>' + SEND + 'إرسال واتساب</button>';
+    b.querySelector('.x').onclick = stop; b.querySelector('.go').onclick = go;
+  }
+  function decorate() {
+    if (!ok()) { var ob = document.getElementById('msBar'); if (ob) ob.remove(); return; }
+    var v = document.getElementById('view'); if (!v) return;
+    var ex = document.getElementById('mExp');
+    if (ex && !document.getElementById('msBtn')) {
+      var bt = document.createElement('button'); bt.id = 'msBtn'; bt.type = 'button'; bt.className = 'btn ghost'; bt.textContent = 'تحديد';
+      ex.parentNode.insertBefore(bt, ex);
+      bt.onclick = function () { if (M.on) stop(); else { M.on = true; document.documentElement.classList.add('mson'); decorate(); } };
+    }
+    var btn = document.getElementById('msBtn'); if (btn) { btn.classList.toggle('on', M.on); btn.textContent = M.on ? 'تحديد ✓' : 'تحديد'; }
+    var rows = [].slice.call(v.querySelectorAll('tr')).filter(function (r) { return r.classList.contains('mvc') || r.querySelector('[data-mwa],[data-mf]'); });
+    var can = [];
+    rows.forEach(function (r) {
+      var id = rowId(r), m = id && mvById(id), s = sendable(m);
+      var old = r.querySelectorAll('.ms-ck'); [].forEach.call(old, function (x) { if (!M.on) x.remove(); });
+      var td = r.querySelector('td.ms-td'); if (!M.on && td) td.remove();
+      r.classList.toggle('ms-on', M.on && !!M.sel[id]);
+      if (!M.on) return;
+      if (s) can.push(id);
+      var mk = function () { var c = document.createElement('span'); c.className = 'ms-ck' + (s ? '' : ' off') + (M.sel[id] ? ' on' : ''); c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', M.sel[id] ? 'true' : 'false'); if (s) c.onclick = function (e) { e.stopPropagation(); e.preventDefault(); M.sel[id] = !M.sel[id]; decorate(); }; return c; };
+      if (!td) { td = document.createElement('td'); td.className = 'ms-td'; td.dataset.l = ''; r.insertBefore(td, r.firstChild); }
+      td.innerHTML = ''; td.appendChild(mk());
+      var hd = r.querySelector('.mvc-h'); if (hd) { var o = hd.querySelector(':scope > .ms-ck'); if (o) o.remove(); hd.insertBefore(mk(), hd.firstChild); }
+    });
+    var head = rows.length ? rows[0].closest('table') : null;
+    if (head) { var th = head.querySelector('thead tr'); if (th) { var f = th.querySelector('th.ms-td'); if (M.on && !f) { f = document.createElement('th'); f.className = 'ms-td'; th.insertBefore(f, th.firstChild); } else if (!M.on && f) f.remove(); } }
+    var top = document.getElementById('msTop');
+    if (!M.on || !head) { if (top) top.remove(); }
+    else {
+      var allOn = can.length && can.every(function (id) { return M.sel[id]; });
+      if (!top) { top = document.createElement('div'); top.id = 'msTop'; top.className = 'ms-top'; }
+      if (top.nextSibling !== head) head.parentNode.insertBefore(top, head);
+      top.innerHTML = '<span class="ms-ck' + (allOn ? ' on' : '') + '"></span>تحديد الكل<small>' + cntS(can.length) + '</small>';
+      top.onclick = function () { var to = !allOn; can.forEach(function (id) { M.sel[id] = to; }); decorate(); };
+    }
+    bar();
+  }
+  function install() {
+    if (typeof window.drawMoves !== 'function') return false; if (window.drawMoves.__ms) return true;
+    var d0 = window.drawMoves; window.drawMoves = function () { var r = d0.apply(this, arguments); try { decorate(); } catch (e) {} return r; }; window.drawMoves.__ms = 1;
+    if (typeof window.go === 'function' && !window.go.__ms) { var g0 = window.go; window.go = function (v) { if (v !== 'moves' && M.on) { M.on = false; M.sel = {}; document.documentElement.classList.remove('mson'); var b = document.getElementById('msBar'); if (b) b.remove(); } return g0.apply(this, arguments); }; window.go.__ms = 1; }
+    return true;
+  }
+  var st = document.createElement('style'); st.id = 'tammMs'; st.textContent = CSS; document.head.appendChild(st);
+  if (!install()) { var n = 0, iv = setInterval(function () { if (install() || ++n > 200) clearInterval(iv); }, 100); }
+  window.tammMs = { decorate: decorate, state: M, groups: groups, msgFor: msgFor };
 })();
