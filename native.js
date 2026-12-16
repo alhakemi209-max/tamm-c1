@@ -7028,12 +7028,17 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     try {
       var d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:0;visibility:hidden;padding-bottom:env(safe-area-inset-bottom,0px)';
       document.body.appendChild(d); var i = parseFloat(getComputedStyle(d).paddingBottom) || 0; d.remove();
+      /* داخل تطبيق تم (أندرويد/ويندوز) الشاشة محجوزة أصلاً فوق أزرار النظام: لا تُضاف مسافتها مرة ثانية */
+      var app = !!window.flutter_inappwebview;
+      if (app) i = 0;
+      document.documentElement.style.setProperty('--tsb', app ? '0px' : 'env(safe-area-inset-bottom,0px)');
       var ios = document.documentElement.classList.contains('ios'), g;
       if (ios) g = Math.max(8, i - 18); else if (i > 0 && i <= 32) g = Math.max(6, i - 10); else g = i + 6;
       document.documentElement.style.setProperty('--tgb', Math.round(g) + 'px');
     } catch (e) {}
   }
   if (document.body) insB(); else document.addEventListener('DOMContentLoaded', insB);
+  setTimeout(insB, 1500); setTimeout(insB, 5000);
   window.addEventListener('resize', function () { setTimeout(insB, 120); });
   window.addEventListener('orientationchange', function () { setTimeout(insB, 300); });
   function glass(on) { document.documentElement.classList.toggle('navglass', !!on); }
