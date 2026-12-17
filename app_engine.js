@@ -3438,7 +3438,7 @@ API_FNS.aiBalancesFromText = 1;
   function seeWait_(u, t) {
     if (!u || !t) return false;
     const r = effRole_(u.role);
-    if (r === 'officer' || r === 'admin') return true;
+    if (r === 'officer' || r === 'admin' || r === 'accmgr') return true;
     if (t.createdBy && t.createdBy === u.username) return true;
     return (u._role || u.role) === 'branch' && r === 'branch' && inBr_(u, t.branch);
   }
