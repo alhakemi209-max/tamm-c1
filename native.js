@@ -6126,7 +6126,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   function balOf(b) { var x = (S.bal || {})[b]; return x && x.at !== '' && x.amount != null ? Number(x.amount) || 0 : null; }
   function reserved(b) { var n = ST(); return (S.data || []).filter(function (t) { return t.branch === b && !t.shareOnly && [n.APPR, n.NEW, n.PROC].indexOf(t.status) >= 0; }).reduce(function (s, t) { return s + net(t); }, 0); }
   /* تظهر الأيقونة لمسؤول التحويلات ومدير النظام ومدير الحسابات دائماً، ولغيرهم إذا كان له طلبات منتظرة يحق له رؤيتها */
-  function show() { if (!S.user) return false; if (off() || rl() === 'accmgr') return true; return waits().length > 0; }
+  function show() { if (!S.user) return false; if (off() || S.user.seeWait === true || (S.user.seeWait === undefined && rl() === 'accmgr')) return true; return waits().length > 0; }
   function css() {
     if (document.getElementById('wvCss')) return;
     var s = document.createElement('style'); s.id = 'wvCss';
@@ -7402,4 +7402,47 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   };
   var st = document.createElement('style'); st.id = 'tammMsp'; st.textContent = CSS; document.head.appendChild(st);
   try { if (window.tammMs) window.tammMs.decorate(); } catch (e) {}
+})();
+/* ===== نموذج المستخدم: مفتاح «الاطلاع على شاشة الحوالات بانتظار الرصيد» ===== */
+(function () {
+  var NO = { admin: 1, officer: 1 }, get = null;
+  function mount(t) {
+    var f = document.querySelector('#uf'), sel = f && f.querySelector('#ufRole'), acts = f && f.querySelector('.acts');
+    if (!f || !sel || !acts) return; var old = f.querySelector('#swBox'); if (old) { var pm0 = f.querySelector('#pmBox'); if (!pm0 || old.previousElementSibling === pm0) return; old.remove(); }
+    var w = document.createElement('div'); w.id = 'swBox'; w.style.gridColumn = '1 / -1';
+    w.innerHTML = '<label class="pm-r" style="border:1px solid var(--line,#e5e9f0);border-radius:12px;padding:10px 12px"><span>الاطلاع على شاشة الحوالات بانتظار الرصيد<small>اطلاع فقط — الاعتماد والترتيب لمسؤول التحويلات</small></span><input type="checkbox" class="pm-sw" id="swChk"></label>';
+    var pm = f.querySelector('#pmBox');
+    if (pm && pm.parentNode) pm.parentNode.insertBefore(w, pm.nextSibling); else acts.parentNode.insertBefore(w, acts);
+    var chk = w.querySelector('#swChk'), touched = false;
+    function def(r) { return r === 'accmgr' || r === 'branch'; }
+    function draw(first) {
+      var r = sel.value; w.hidden = !!NO[r] || !r;
+      if (first && t && (t.seeWait === '1' || t.seeWait === '0')) chk.checked = t.seeWait === '1';
+      else if (!touched) chk.checked = def(r);
+    }
+    chk.onchange = function () { touched = true; };
+    sel.addEventListener('change', function () { touched = false; draw(false); });
+    draw(true);
+    get = function () { if (!w.isConnected) return null; if (w.hidden) return ''; var v = chk.checked ? '1' : '0'; return (!touched && !(t && (t.seeWait === '1' || t.seeWait === '0')) && chk.checked === def(sel.value)) ? '' : v; };
+  }
+  function hook() {
+    if (typeof window.userForm !== 'function' || typeof window.call !== 'function') return false;
+    if (!window.userForm._sw) {
+      var u0 = window.userForm;
+      window.userForm = function (t) { var r = u0.apply(this, arguments); try { mount(t); } catch (e) {} setTimeout(function () { try { mount(t); } catch (e) {} }, 0); return r; };
+      for (var k in u0) try { window.userForm[k] = u0[k]; } catch (e) {}
+      window.userForm._sw = 1;
+    }
+    if (!window.call._sw) {
+      var c0 = window.call;
+      window.call = function (fn, tok, a) {
+        if (fn === 'saveUser' && a && typeof a === 'object' && get) { try { var v = get(); if (v !== null) arguments[2] = Object.assign({}, a, { seeWait: v }); } catch (e) {} }
+        return c0.apply(this, arguments);
+      };
+      for (var j in c0) try { window.call[j] = c0[j]; } catch (e) {}
+      window.call._sw = 1;
+    }
+    return true;
+  }
+  var iv = setInterval(function () { if (hook()) clearInterval(iv); }, 250);
 })();

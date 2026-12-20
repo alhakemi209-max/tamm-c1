@@ -3438,7 +3438,9 @@ API_FNS.aiBalancesFromText = 1;
   function seeWait_(u, t) {
     if (!u || !t) return false;
     const r = effRole_(u.role);
-    if (r === 'officer' || r === 'admin' || r === 'accmgr') return true;
+    if (r === 'officer' || r === 'admin') return true;
+    if (String(u.seeWait || '') === '0') return false;
+    if (typeof seeWaitFlag_ === 'function' ? seeWaitFlag_(u) : r === 'accmgr') { const sr = u._role || u.role; if (sr === 'branch' || sr === 'brmgr' || sr === 'brsup') { if (inBr_(u, t.branch)) return true; } else return true; }
     if (t.createdBy && t.createdBy === u.username) return true;
     return (u._role || u.role) === 'branch' && r === 'branch' && inBr_(u, t.branch);
   }
@@ -4104,3 +4106,41 @@ API_FNS.aiBalancesFromText = 1;
     TAMM.start._ck = 1;
   }
 })();
+/* ===== صلاحية لكل مستخدم: الاطلاع على شاشة الحوالات بانتظار الرصيد (يمنحها مدير النظام) ===== */
+(function (G) {
+  try { if (!SCHEMA.users.cols.some(function (c) { return c[0] === 'seeWait'; })) SCHEMA.users.cols.push(['seeWait', 'الاطلاع على انتظار الرصيد']); } catch (x) {}
+  /* '1' ممنوحة، '0' ممنوعة، فارغة = الافتراضي (مدير الحسابات نعم، غيره لا) */
+  G.seeWaitFlag_ = function (u) {
+    if (!u) return false;
+    const v = String(u.seeWait || '');
+    if (v === '1') return true; if (v === '0') return false;
+    try { return effRole_(u.role) === 'accmgr'; } catch (x) { return u.role === 'accmgr'; }
+  };
+  let pend = null;
+  const s0 = G.saveUser;
+  G.saveUser = function (e, n) {
+    const v = n && (n.seeWait === '1' || n.seeWait === '0' || n.seeWait === '') ? n.seeWait : null;
+    pend = v === null ? null : { un: String((n && n.username) || '').trim().toLowerCase(), v: v };
+    try { return s0.apply(this, arguments); } finally { pend = null; }
+  };
+  const w0 = G.write_;
+  G.write_ = function (tb, n) {
+    if (tb === 'users' && n && n.username) {
+      if (pend && n.username === pend.un) n.seeWait = pend.v;
+      else if (n.seeWait === undefined) { try { const o = rows_('users').find(function (u) { return u.username === n.username; }); if (o && o.seeWait) n.seeWait = o.seeWait; } catch (x) {} }
+    }
+    return w0.apply(this, arguments);
+  };
+  const p0 = G.pubUser_;
+  G.pubUser_ = function (u) {
+    const r = p0.apply(this, arguments);
+    try { const er = effRole_(u.role); r.seeWait = er === 'officer' || er === 'admin' || G.seeWaitFlag_(u); } catch (x) {}
+    return r;
+  };
+  const a0 = G.adminUser_;
+  G.adminUser_ = function (u) {
+    const r = a0.apply(this, arguments);
+    try { r.seeWait = String(u.seeWait || ''); } catch (x) {}
+    return r;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
