@@ -7900,3 +7900,129 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
   [mq, window.matchMedia('(min-width:1241px)')].forEach(function (q2) { q2.addEventListener ? q2.addEventListener('change', ch) : q2.addListener(ch); });
   window.tammKashf = { run: run };
 })();
+/* ===== شاشة الكمبيوتر العريضة: ٦ فروع في الصف، والشريط العلوي كامل بلا سحب ===== */
+(function () {
+  if (document.getElementById('wideCss')) return;
+  var st = document.createElement('style'); st.id = 'wideCss';
+  st.textContent = [
+    '@media(min-width:1100px){',
+    '.top-in{max-width:none!important;padding-left:24px!important;padding-right:24px!important}',
+    'main#view{max-width:none!important;padding-left:62px!important;padding-right:62px!important}',
+    'body button.ai-fab,body button.chat-fab{left:9px!important;width:44px!important;height:44px!important;padding:0!important;justify-content:center!important;transform:none!important}',
+    'body button.ai-fab .lbl,body button.chat-fab .lbl{display:none!important}',
+    'body button.ai-fab .cb,body button.chat-fab .cb{position:absolute;top:-6px;right:-4px}',
+    'nav.tabs{max-width:none!important;padding-left:16px!important;padding-right:16px!important;gap:2px!important;justify-content:space-between!important;overflow:visible!important}',
+    'nav.tabs .tab{flex:1 1 0!important;min-width:0!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;gap:4px!important;padding:8px 2px 9px!important;height:auto!important;white-space:nowrap!important;font-size:12.5px!important;position:relative}',
+    'nav.tabs .tab svg{width:21px!important;height:21px!important;margin:0!important}',
+    'nav.tabs .tab .wv-n{top:1px!important;inset-inline-end:calc(50% - 34px)!important}',
+    '.btiles{grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:14px!important}',
+    '.btiles .bt-big{column-gap:5px!important;flex-wrap:wrap}.btiles .bt-big>span{font-size:11.5px!important;white-space:nowrap}.btiles .bt-big>.bt-sum{font-size:12px!important}',
+    '.btiles .bt-bal,.btiles .bt-bal *{white-space:nowrap!important}',
+    '.btiles .bt-bal{font-size:11px!important;gap:2px 4px!important;padding-inline-end:36px!important;flex-wrap:wrap;min-width:0}',
+    '.btiles .bt-bal b,.btiles .bt-bal strong{font-size:13.5px!important}',
+    '.btiles .bt-ed{width:30px!important;height:30px!important;inset-inline-end:8px!important;bottom:10px!important}',
+    '.btiles .bt-cover{padding-top:12px!important;padding-bottom:10px!important}',
+    '}',
+    '@media(min-width:1100px) and (max-width:1439px){nav.tabs .tab{font-size:11px!important}.btiles{gap:10px!important}}'
+  ].join('\n');
+  document.head.appendChild(st);
+})();
+/* ===== خلفية إطار الفرع (الواجهة): عرضها، وزر تغييرها لمدير النظام ===== */
+(function () {
+  var C = {}, at = 0, busyLoad = false, view = document.getElementById('view');
+  if (!view) return;
+  var st = document.createElement('style'); st.id = 'coverCss';
+  st.textContent = [
+    '.bt-cover.has-bc{background:linear-gradient(180deg,rgba(8,20,45,.30),rgba(8,20,45,.66)),var(--bc) center/cover no-repeat!important}',
+    '.bt-cover.has-bc:after{display:none}',
+    '.btile.nw .bt-cover.has-bc{background:linear-gradient(180deg,rgba(192,48,31,.66),rgba(143,27,17,.86)),var(--bc) center/cover no-repeat!important}',
+    '.bc-btn{position:absolute;top:8px;right:8px;z-index:3;width:30px;height:30px;border-radius:9px;border:1px solid #ffffff59;background:#0b1f3a8c;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}',
+    '.bc-btn svg{width:16px;height:16px}.bc-btn:hover,.bc-btn:focus-visible{background:#0b1f3a}',
+    '@media(max-width:720px){.bc-btn{width:22px;height:22px;top:4px;right:4px;border-radius:7px}.bc-btn svg{width:12px;height:12px}}',
+    '.bc-prev{height:180px;width:100%;max-width:280px;box-sizing:border-box;margin:0 auto 14px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#fff;font-weight:800;font-size:18px;text-shadow:0 1px 3px #0009;background:linear-gradient(180deg,#6f8dc9,#3d5fa3 45%,#24447f)}',
+    '.bc-prev.has-bc{background:linear-gradient(180deg,rgba(8,20,45,.30),rgba(8,20,45,.66)),var(--bc) center/cover no-repeat}',
+    '.bc-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:12px}',
+    '.bc-all{display:flex;align-items:center;gap:8px;justify-content:center;font-size:13.5px;margin-bottom:14px}'
+  ].join('\n');
+  document.head.appendChild(st);
+  var CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  function admin() { try { return role() === 'admin'; } catch (e) { return false; } }
+  function paint() {
+    var isA = admin();
+    [].forEach.call(view.querySelectorAll('.btiles .btw'), function (w) {
+      var b = w.querySelector('.btile[data-b]'), c = b && b.querySelector('.bt-cover'); if (!c) return;
+      var name = b.getAttribute('data-b'), d = C[name] || '';
+      if (c.__bc !== d) {
+        c.__bc = d;
+        if (d) { c.style.setProperty('--bc', 'url("' + d + '")'); c.classList.add('has-bc'); }
+        else { c.style.removeProperty('--bc'); c.classList.remove('has-bc'); }
+      }
+      var btn = w.querySelector(':scope > .bc-btn');
+      if (isA && !btn) {
+        btn = document.createElement('button'); btn.type = 'button'; btn.className = 'bc-btn';
+        btn.title = 'تغيير خلفية الفرع'; btn.setAttribute('aria-label', 'تغيير خلفية ' + name); btn.innerHTML = CAM;
+        btn.onclick = function (ev) { ev.preventDefault(); ev.stopPropagation(); edit(name); };
+        w.appendChild(btn);
+      } else if (!isA && btn) btn.remove();
+    });
+  }
+  async function load(force) {
+    try { if (!S.token) return; } catch (e) { return; }
+    if (busyLoad || (!force && Date.now() - at < 4000)) return;
+    busyLoad = true; at = Date.now();
+    try { C = (await call('branchCovers', S.token)) || {}; } catch (e) {} finally { busyLoad = false; }
+    paint();
+  }
+  /* قص من الوسط وتصغير حتى تبقى المزامنة خفيفة */
+  function shrink(file) {
+    return new Promise(function (ok, no) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          var W = 560, H = 400, q = 0.82, out = '';
+          for (var i = 0; i < 9; i++) {
+            var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+            var k = Math.max(W / img.width, H / img.height), dw = img.width * k, dh = img.height * k;
+            var x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+            out = cv.toDataURL('image/jpeg', q);
+            if (out.length <= 75000) break;
+            if (q > 0.5) q -= 0.1; else { W = Math.round(W * 0.85); H = Math.round(H * 0.85); }
+          }
+          URL.revokeObjectURL(url);
+          if (out.length > 80000) no(new Error('big')); else ok(out);
+        } catch (e) { URL.revokeObjectURL(url); no(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); no(new Error('read')); };
+      img.src = url;
+    });
+  }
+  function esc2(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function edit(name) {
+    var cur = C[name] || '', pick = cur;
+    openModal('<div class="sh-head"><div><h3>خلفية الفرع</h3><div class="m">' + esc2(name) + '</div></div><button class="x" data-close type="button" aria-label="إغلاق">×</button></div>' +
+      '<div class="sh-body"><div class="bc-prev" id="bcPrev">' + esc2(name) + '</div>' +
+      '<div class="bc-row"><label class="btn ghost" style="cursor:pointer">اختيار صورة<input type="file" id="bcFile" accept="image/*" hidden></label>' +
+      '<button class="btn ghost" type="button" id="bcBlue">الأزرق الأصلي</button></div>' +
+      '<label class="bc-all"><input type="checkbox" id="bcAll"> تطبيقها على كل الفروع</label>' +
+      '<button class="btn primary" type="button" id="bcSave" style="width:100%">حفظ</button></div>');
+    var prev = document.getElementById('bcPrev');
+    function show() { if (pick) { prev.style.setProperty('--bc', 'url("' + pick + '")'); prev.classList.add('has-bc'); } else prev.classList.remove('has-bc'); }
+    show();
+    document.getElementById('bcFile').onchange = async function (ev) {
+      var f = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (!f) return;
+      try { pick = await shrink(f); show(); } catch (e) { toast('تعذّرت قراءة الصورة — اختر صورة JPG أو PNG', true); }
+    };
+    document.getElementById('bcBlue').onclick = function () { pick = ''; show(); };
+    document.getElementById('bcSave').onclick = async function () {
+      var btn = this, all = document.getElementById('bcAll').checked;
+      if (pick === cur && !all) { closeModal(); return; }
+      btn.disabled = true;
+      try {
+        await call('branchCoverSet', S.token, name, pick, all);
+        closeModal(); toast('تم حفظ الخلفية'); await load(true);
+      } catch (e) { btn.disabled = false; toast(e.message || 'تعذّر الحفظ', true); }
+    };
+  }
+  new MutationObserver(function () { if (view.querySelector('.btiles')) { paint(); load(false); } }).observe(view, { childList: true, subtree: true });
+  load(false);
+})();

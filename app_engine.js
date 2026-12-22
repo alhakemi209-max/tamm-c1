@@ -4284,3 +4284,47 @@ API_FNS.aiBalancesFromText = 1;
     G[fn] = function (e) { auth_(e, CREATORS.concat(['officer'])); return f0.apply(this, arguments); };
   });
 })();
+/* ===== خلفية إطار الفرع: صورة يختارها مدير النظام ===== */
+/* تُحفظ مستقلة عن بيانات الفرع حتى لا يمسحها حفظ الإعدادات */
+(function (G) {
+  function key_(n) { return 'BC_' + String(n || '').trim(); }
+  function names_() { return rows_('branches').map(function (b) { return b.name; }); }
+  G.branchCovers = function (e) {
+    auth_(e);
+    const out = {};
+    names_().forEach(function (n) {
+      const raw = TAMM.props[key_(n)]; if (!raw) return;
+      try { const o = JSON.parse(raw); if (o && o.d) out[n] = o.d; } catch (x) {}
+    });
+    return out;
+  };
+  /* name: اسم الفرع، و all = true تطبّقها على كل الفروع. data فارغة = الرجوع للأزرق */
+  G.branchCoverSet = function (e, name, data, all) {
+    const u = auth_(e, ['admin']);
+    data = String(data || '');
+    if (data && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(data)) throw new Error('صيغة الصورة غير مدعومة.');
+    if (data.length > 80000) throw new Error('حجم الصورة كبير — اختر صورة أخرى.');
+    const have = names_();
+    if (have.indexOf(name) < 0) throw new Error('الفرع غير موجود.');
+    const val = data ? JSON.stringify({ d: data, v: Date.now() }) : null;
+    (all === true ? have : [name]).forEach(function (n) { TAMM.kvSet('props', key_(n), val); });
+    log_(u, '', 'خلفية الفرع', (all === true ? 'كل الفروع' : name) + (data ? ': صورة جديدة' : ': الأزرق الأصلي'));
+    try { TAMM.flush(); } catch (x) {}
+    try { CacheService.getScriptCache().put('rev', revNew_(), 21600); } catch (x) {}
+    return { ok: true };
+  };
+  /* تغيير اسم الفرع ينقل خلفيته معه */
+  const save0 = G.saveBranches;
+  G.saveBranches = function (e, list) {
+    const moved = (list || []).map(function (s) {
+      const to = String((s && s.name) || '').trim(), from = String((s && s.oldName) || '').trim();
+      return from && to && from !== to ? { from: from, to: to, v: TAMM.props[key_(from)] || null } : null;
+    }).filter(Boolean);
+    const out = save0.apply(this, arguments);
+    moved.forEach(function (m) { TAMM.kvSet('props', key_(m.from), null); });
+    moved.forEach(function (m) { if (m.v) TAMM.kvSet('props', key_(m.to), m.v); });
+    if (moved.length) { try { TAMM.flush(); } catch (x) {} }
+    return out;
+  };
+  API_FNS.branchCovers = 1; API_FNS.branchCoverSet = 1;
+})(typeof window !== 'undefined' ? window : globalThis);
