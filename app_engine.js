@@ -4144,3 +4144,143 @@ API_FNS.aiBalancesFromText = 1;
     return r;
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+/* ===== الاعتماد باستثناء باختيار البديل، وتعديل مبلغ الطلب المنتظر ===== */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const A_EXC = 'استثناء بأولوية قصوى', A_BUMP = 'أُعيد للانتظار', A_AMT = 'تعديل مبلغ طلب منتظر';
+  try { EVT[A_AMT] = 'b'; PUSH_TXT[A_AMT] = 'عُدّل مبلغ طلب بانتظار الرصيد'; } catch (x) {}
+  function net_(t) { return r2_(Number(t.netAmount || t.amount) || 0); }
+  function open_(t) { return [ST.APPR, ST.NEW, ST.PROC].indexOf(t.status) >= 0; }
+  function bal_(b) { try { return G.waitInfo_(b); } catch (x) { return null; } }
+  function availOf_(T, b) { const v = bal_(b); if (v === null) return null; return r2_(v - T.filter(function (t) { return t.branch === b && open_(t); }).reduce(function (s, t) { return s + net_(t); }, 0)); }
+  function movable_(t) { return t.status === ST.NEW && t.balGate === '1' && !t.balTop && t.balForce !== '1' && !t.claimTo; }
+  function legacyOf_() {
+    const UR = {}; rows_('users').forEach(function (q) { UR[q.username] = q; });
+    return function (x) { const c = UR[x.createdBy]; return x.status === ST.NEW && !x.balGate && !x.balTop && x.balForce !== '1' && !x.claimTo && !x.shareOnly && !!c && effRole_(c.role) === 'branch'; };
+  }
+  function line_(u, t, action, details) { return { time: now_(), username: u ? u.username : '', id: t.id, action: action, _b: t.branch, _x: t.vendorName + ' — ' + fmtAmt_(net_(t)), details: details || '' }; }
+  function actor_(e, t) {
+    const u = auth_(e, CREATORS.concat(['officer'])), r = effRole_(u.role);
+    if (r !== 'officer' && r !== 'admin') canAct_(u, t);
+    return u;
+  }
+  function brief_(t) { return { id: t.id, vendorName: t.vendorName, amount: net_(t), reason: t.reason || '', createdAt: t.createdAt || '' }; }
+  /* أرقام عربية وفواصل من لوحة مفاتيح الجوال */
+  function num_(v) {
+    const s = String(v == null ? '' : v).replace(/[٠-٩]/g, function (c) { return c.charCodeAt(0) - 1632; }).replace(/[۰-۹]/g, function (c) { return c.charCodeAt(0) - 1776; }).replace(/٫/g, '.').replace(/[,،٬\s]/g, '');
+    return /^\d+(\.\d+)?$|^\.\d+$/.test(s) ? Math.round(Number(s) * 100) / 100 : NaN;
+  }
+  /* ما رآه المستخدم على شاشته يجب أن يطابق المحفوظ، وإلا اعتمد أو عدّل مبلغاً لم يره */
+  function same_(t, seen) {
+    if (seen === undefined || seen === null || seen === '') return;
+    if (Math.abs(net_(t) - Number(seen)) > 0.005) throw new Error('تغيّر مبلغ الطلب إلى ' + fmtAmt_(net_(t)) + ' من مستخدم آخر. راجعه ثم أعد المحاولة.');
+  }
+  function lockWhy_(t) {
+    if (t.status === ST.PROC) return 'قيد التحويل، لا يمكن إرجاعه';
+    if (t.status === ST.APPR) return 'بانتظار الاعتماد';
+    if (t.balTop) return 'استثناء محمي';
+    if (t.balForce === '1') return 'معتمد رغم الرصيد';
+    return 'لا يدخل ترتيب الرصيد';
+  }
+  /* ما يقدر صاحب الاستثناء يرجّعه للانتظار بدلاً من الطلب */
+  G.balPickInfo = function (e, id) {
+    const T = rows_('transfers'), t = T.find(function (x) { return x.id === id; });
+    if (!t) throw new Error('الطلب غير موجود.');
+    actor_(e, t);
+    if (t.status !== ST.WAIT) throw new Error('الطلب لم يعد بانتظار الرصيد. حدّث الصفحة.');
+    const need = net_(t), avail = availOf_(T, t.branch), legacy_ = legacyOf_();
+    const mine = T.filter(function (x) { return x.branch === t.branch && x.id !== t.id && !x.shareOnly && !x.claimTo && open_(x); });
+    const cand = mine.filter(function (x) { return movable_(x) || legacy_(x); });
+    const locked = mine.filter(function (x) { return cand.indexOf(x) < 0; }).slice(0, 30);
+    cand.sort(function (a, b) { return (ts_(b.createdAt) || 0) - (ts_(a.createdAt) || 0); });
+    return { ok: true, branch: t.branch, balance: bal_(t.branch), need: need, avail: avail, short: avail === null ? 0 : r2_(Math.max(0, need - Math.max(0, avail))),
+      cand: cand.map(brief_), locked: locked.map(function (x) { const b = brief_(x); b.why = lockWhy_(x); return b; }) };
+  };
+  API_FNS.balPickInfo = 1;
+  /* الاستثناء بالحوالات التي يختارها المستخدم بنفسه */
+  const be0 = G.balExcept;
+  G.balExcept = function (e, id, opt) {
+    opt = opt || {};
+    if (!Array.isArray(opt.pick) || opt.off || opt.dry) return be0.apply(this, arguments);
+    let u = null;
+    const res = withLock_(function () {
+      const T = rows_('transfers'), t = T.find(function (x) { return x.id === id; });
+      if (!t) throw new Error('الطلب غير موجود.');
+      u = actor_(e, t);
+      if (t.claimTo) throw new Error('المطالبات بين الفروع لا تدخل ترتيب الانتظار.');
+      if (t.status !== ST.WAIT) throw new Error('الطلب لم يعد بانتظار الرصيد. حدّث الصفحة.');
+      same_(t, opt.seen);
+      const legacy_ = legacyOf_(), ids = opt.pick.map(String).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+      const bump = ids.map(function (pid) {
+        const b = T.find(function (x) { return x.id === pid; });
+        if (!b || b.branch !== t.branch || b.id === t.id || !(movable_(b) || legacy_(b))) throw new Error('تغيّرت حالة إحدى الحوالات المحددة، افتح الاختيار من جديد.');
+        return b;
+      });
+      const n = net_(t), avail = availOf_(T, t.branch);
+      if (avail !== null) {
+        const free = r2_(Math.max(0, avail) + bump.reduce(function (s, b) { return s + net_(b); }, 0));
+        if (n > free + 0.005) throw new Error('المحدد لا يكفي، ينقص ' + fmtAmt_(r2_(n - free)) + ' ر.س. حدد حوالات أكثر.');
+      }
+      const x = now_(), logs = [];
+      t.balTop = x; t.balHold = ''; t.balGate = '1'; t.status = ST.NEW; t.updatedAt = x; write_('transfers', t, t._r);
+      logs.push(line_(u, t, A_EXC, bump.length ? 'بدلاً من: ' + bump.map(function (b) { return b.id + ' ' + b.vendorName; }).join('، ') : 'اعتُمد مباشرة'));
+      bump.forEach(function (b) { b.status = ST.WAIT; b.balGate = '1'; b.updatedAt = x; write_('transfers', b, b._r); logs.push(line_(u, b, A_BUMP, 'لصالح الاستثناء ' + t.id + ' باختيار ' + (u.name || u.username))); });
+      logMany_(logs);
+      return { ok: true, status: t.status, bump: bump.map(brief_), _t: t };
+    });
+    if (res._t) { try { notifyOfficersBatch_([res._t], res._t.batchId, res._t.branch, u || {}); } catch (x) {} delete res._t; }
+    try { G.balPromote_(u, []); } catch (x) {}
+    return res;
+  };
+  /* تعديل مبلغ طلب بانتظار الرصيد: رفع أو تخفيض، لمدير النظام ومسؤول التحويلات ومحاسب نفس الفرع.
+     الرفع لا يتجاوز اعتماد الإدارة: إن كان المبلغ الجديد يحتاج اعتماداً يعود الطلب لبانتظار الاعتماد */
+  G.balAmount = function (e, id, amount, note, opt) {
+    opt = opt || {};
+    let u = null, br = '';
+    const v = num_(amount);
+    if (!isFinite(v) || v <= 0) throw new Error('اكتب مبلغاً صحيحاً أكبر من صفر.');
+    if (v > 1e9) throw new Error('المبلغ كبير جداً.');
+    const why = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const res = withLock_(function () {
+      const T = rows_('transfers'), t = T.find(function (x) { return x.id === id; });
+      if (!t) throw new Error('الطلب غير موجود.');
+      u = actor_(e, t); br = t.branch;
+      const r = effRole_(u.role);
+      if (r !== 'admin' && r !== 'officer' && r !== 'branch') throw new Error('تعديل المبلغ لمدير النظام ومسؤول التحويلات ومحاسب الفرع.');
+      if (t.status !== ST.WAIT) throw new Error('يُعدَّل المبلغ والطلب بانتظار الرصيد فقط. حدّث الصفحة.');
+      const old = r2_(Number(t.amount) || 0);
+      if (Math.abs(old - v) < 0.005) throw new Error('المبلغ الجديد نفس الحالي.');
+      same_(t, opt.seen);
+      /* نفس فحص التكرار عند الرفع: طلب آخر للمورد نفسه والفرع نفسه بنفس المبلغ الجديد */
+      const dup = (function () {
+        const a = analyze_(Object.assign({}, t, { amount: v }), T, { excludeId: t.id, groupId: t.groupId });
+        return a.blocking.concat(a.warnings).filter(function (d) { return ['open', 'openOther', 'paid'].indexOf(d.kind) >= 0; });
+      })();
+      if (dup.length && (!opt.force || why.length < 5)) return { ok: false, dup: dup };
+      t.amount = v; t.netAmount = v; t.updatedAt = now_();
+      const appr = r !== 'admin' && v > old && needApproval_(t, approval_());
+      if (appr) { t.status = ST.APPR; t.approvedAt = ''; t.approvedBy = ''; t.approvalNote = ''; t.balTop = ''; t.balHold = ''; }
+      write_('transfers', t, t._r);
+      logMany_([line_(u, t, A_AMT, 'من ' + fmtAmt_(old) + ' إلى ' + fmtAmt_(v) + (dup.length ? ' — رغم تنبيه التكرار مع ' + dup.map(function (d) { return d.id; }).join('، ') : '') + (why ? ' — ' + why : ''))]);
+      return { ok: true, id: t.id, old: old, amount: v, _t: appr ? t : null };
+    });
+    if (!res.ok) return res;
+    if (res._t) { try { notifyApprovers_([res._t], res._t.id, br, u); } catch (x) {} }
+    delete res._t;
+    try { G.balPromote_(u, [br]); } catch (x) {}
+    try { const t = findT_(id); res.status = t.status; } catch (x) {}
+    return res;
+  };
+  API_FNS.balAmount = 1;
+  const rw0 = G.releaseWaiting;
+  G.releaseWaiting = function (e, ids, seen) {
+    const l = [].concat(ids || []);
+    if (l.length === 1 && seen !== undefined) { auth_(e, ['officer', 'admin']); same_(findT_(l[0]), seen); }
+    return rw0.apply(this, arguments);
+  };
+  /* الهوية والصلاحية تُفحصان قبل أي رد، فلا يعرف غير المخوّل حتى وجود الطلب من عدمه */
+  ['balExcept', 'balHold', 'waitTop', 'balPickInfo', 'balAmount'].forEach(function (fn) {
+    const f0 = G[fn]; if (typeof f0 !== 'function') return;
+    G[fn] = function (e) { auth_(e, CREATORS.concat(['officer'])); return f0.apply(this, arguments); };
+  });
+})();
