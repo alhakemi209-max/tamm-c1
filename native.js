@@ -5158,7 +5158,7 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
     window.chipDefs = function () {
       var l = c0.apply(this, arguments);
       try {
-        var n = waits().length || over().length;
+        var n = waits().length;
         if (n && !l.some(function (x) { return x[0] === 'wait'; })) { var i = l.findIndex(function (x) { return x[0] === 'pending'; }); l = l.slice(); l.splice(i + 1, 0, ['wait', 'بانتظار الرصيد']); }
       } catch (e) {}
       return l;
@@ -5280,68 +5280,8 @@ document.readyState==='loading'?document.addEventListener('DOMContentLoaded',sta
       (wN.length ? '<span class="tag" style="background:var(--t-wb);color:var(--t-wink);border:1px solid var(--t-wbd)">يُعتمد ' + okN.length + ' · ينتظر ' + wN.length + ' (' + money(sum(wN)) + ')</span>' : '');
     host.insertBefore(el, host.firstChild);
   }
-  /* ملخص أعلى قائمة «بانتظار الرصيد» */
-  /* فروع طلباتها السابقة أكبر من رصيدها (لمسؤول التحويلات) */
-  function isOff() { var r = myRole(); return r === 'officer' || r === 'admin'; }
-  function openOf(b) { var n = ST(); return (S.data || []).filter(function (t) { return t.branch === b && !t.shareOnly && [n.APPR, n.NEW, n.PROC].indexOf(t.status) >= 0; }); }
-  function over() {
-    if (!isOff()) return [];
-    var n = ST();
-    return Object.keys(S.bal || {}).filter(function (b) {
-      var bal = balOf(b); if (bal === null) return false;
-      var l = openOf(b); return reserved(b) > bal + 0.005 && l.some(function (t) { return t.status === n.NEW && !t.claim && t.balForce !== '1'; });
-    });
-  }
-  function bar() {
-    var v = document.getElementById('reqView'), old = document.getElementById('wtBar');
-    if (!v || !S.f || S.f.st !== 'wait') { if (old) old.remove(); return; }
-    var by = {}, ov = over(); waits().forEach(function (t) { by[t.branch] = (by[t.branch] || 0) + net(t); });
-    ov.forEach(function (b) { if (!(b in by)) by[b] = 0; });
-    var key = JSON.stringify(by) + JSON.stringify(S.bal || {}) + ov.join('|') + openOf(ov[0] || '').length; if (old && old.dataset.k === key) return;
-    if (old) old.remove();
-    var el = document.createElement('div'); el.id = 'wtBar'; el.dataset.k = key;
-    el.innerHTML = Object.keys(by).map(function (b) {
-      var p = plan(b), bal = balOf(b);
-      if (ov.indexOf(b) >= 0) {
-        var l = openOf(b), tot = l.reduce(function (s, t) { return s + net(t); }, 0);
-        return '<div class="wt-c wt-ov"><b>' + esc(b) + ' <span class="wt-tg">المرفوع أكبر من الرصيد</span></b><span>رصيد الفرع <b class="num" style="display:inline">' + money(bal) + '</b></span>' +
-          '<span>طلبات لم تُحوَّل <b class="num" style="display:inline">' + money(tot) + '</b> · ' + l.length + ' طلب</span><span>المتاح <b class="num" style="display:inline;color:var(--t-rink)">' + money(bal - tot) + '</b></span>' +
-          (by[b] ? '<span class="w">المنتظر <b class="num" style="display:inline">' + money(by[b]) + '</b></span>' : '') +
-          '<button class="btn primary sm wt-ro" data-rb="' + esc(b) + '" type="button">ترتيب الطلبات السابقة حسب الرصيد</button></div>';
-      }
-      return '<div class="wt-c"><b>' + esc(b) + '</b><span>المتاح الآن <b class="num" style="display:inline">' + (p ? money(Math.max(0, p.start)) : '—') + '</b></span><span class="w">المنتظر <b class="num" style="display:inline">' + money(by[b]) + '</b></span></div>';
-    }).join('');
-    var st = v.querySelector('#stats'); if (st) st.parentNode.insertBefore(el, st.nextSibling); else v.insertBefore(el, v.firstChild);
-    [].forEach.call(el.querySelectorAll('[data-rb]'), function (btn) { btn.onclick = function () { preview(btn.dataset.rb, btn); }; });
-  }
-  function dmy(x) { var d = String(x || '').slice(0, 10).split('-'); return d.length === 3 ? d[2] + '/' + d[1] : ''; }
-  async function preview(b, btn) {
-    if (btn) btn.disabled = true;
-    try {
-      var r = await call('balReorder', S.token, b, { dry: true });
-      var line = function (t, st, c) { return '<div class="wt-rw"><div><b>' + esc(t.vendorName) + '</b><small>' + esc(t.reason || '') + (t.late && t.reason !== 'متأخرات' ? ' · متأخرة' : '') + (t.top ? ' · استثناء' : '') + ' · رُفع ' + dmy(t.createdAt) + '</small></div><div class="num" style="text-align:left"><b>' + money(t.amount) + '</b><small style="color:' + c + '">' + st + '</small></div></div>'; };
-      var ex = [], e = r.ex || {};
-      if (e.proc) ex.push('قيد التنفيذ (' + e.proc + ')'); if (e.appr) ex.push('بانتظار الاعتماد (' + e.appr + ')'); if (e.claim) ex.push('المطالبات بين الفروع (' + e.claim + ')');
-      if (e.forced) ex.push('المعتمد رغم الرصيد (' + e.forced + ')'); if (e.free) ex.push('رفع من غير محاسب الفرع أو بصلاحية «الرفع فوق رصيد الفرع» (' + e.free + ')');
-      openModal('<div class="sh-head"><h3>معاينة الترتيب · ' + esc(b) + '</h3><button class="x" data-close type="button" aria-label="إغلاق">×</button></div><div class="sh-body">' +
-        '<p style="margin:0 0 10px;color:var(--ink-2)">لا يتغير شيء قبل التأكيد. رصيد الفرع <b class="num">' + money(r.balance) + '</b>' + (r.fixedAmount ? '، منه <b class="num">' + money(r.fixedAmount) + '</b> محجوز لطلبات لا يشملها الترتيب' : '') + '.</p>' +
-        '<div class="wt-sm"><div class="ok"><span>يبقى للتحويل</span><b class="num">' + money(r.stayAmount) + '</b><span>' + r.stay.length + ' طلب</span></div><div class="wt"><span>يرجع للانتظار</span><b class="num">' + money(r.waitAmount) + '</b><span>' + r.wait.length + ' طلب</span></div></div>' +
-        '<div class="wt-ls"><div class="wt-lh">بالترتيب</div>' + r.stay.map(function (t) { return line(t, t.was === 'wait' ? 'ينتقل للتحويل' : 'يبقى', 'var(--t-oink)'); }).join('') + r.wait.map(function (t) { return line(t, 'للانتظار', 'var(--t-wink)'); }).join('') + (r.stay.length + r.wait.length ? '' : '<div class="off" style="padding:10px 0">لا توجد طلبات يشملها الترتيب.</div>') + '</div>' +
-        (ex.length ? '<p class="off" style="font-size:12.5px;margin:10px 0 0">لا يشمل: ' + ex.join(' · ') + '.</p>' : '') +
-        '<div class="acts" style="margin-top:14px"><button class="btn primary" id="roOk" type="button"' + (r.toWait || r.toNew ? '' : ' disabled') + '>تأكيد الترتيب</button><button class="btn ghost" data-close type="button">تراجع</button></div>' +
-        (r.toWait || r.toNew ? '' : '<p class="off" style="font-size:12.5px;margin:8px 0 0">الترتيب الحالي مطابق، لا يوجد ما يتغير.</p>') + '</div>');
-      var ok = document.getElementById('roOk');
-      if (ok) ok.onclick = async function () {
-        ok.disabled = true; ok.textContent = 'جارٍ الترتيب…';
-        try {
-          var x = await call('balReorder', S.token, b, { expect: { stay: r.stay.length, wait: r.wait.length } });
-          closeModal(); toast('رُتّبت طلبات ' + b + ': ' + x.stay.length + ' للتحويل و' + x.wait.length + ' بانتظار الرصيد');
-          try { await loadData(false); } catch (e2) {} try { render(); } catch (e3) {}
-        } catch (er) { ok.disabled = false; ok.textContent = 'تأكيد الترتيب'; toast(er.message || String(er), true); }
-      };
-    } catch (er) { toast(er.message || String(er), true); }
-    finally { if (btn) btn.disabled = false; }
-  }
+  /* بطاقات الفروع أعلى «انتظار الرصيد» أُلغيت: رصيد كل فرع وما ينقصه يظهر في عنوان قسمه */
+  function bar() { var o = document.getElementById('wtBar'); if (o) o.remove(); }
   /* رسالة بعد الرفع */
   function wrapCall() {
     if (typeof window.call !== 'function') return false;
